@@ -212,7 +212,7 @@ const NewsCard: React.FC<NewsCardProps> = ({ newsItem, index = 0, className = ''
         {createdAt && (
           <div className="absolute top-3 left-3 z-30">
             <span className="bg-black/60 backdrop-blur-md text-white text-[9px] md:text-[11px] font-medium px-2 py-1 rounded shadow-sm">
-                {format(new Date(createdAt), "dd/MM/yyyy")}
+                {format(new Date(createdAt), "HH:mm")}
             </span>
           </div>
         )}
