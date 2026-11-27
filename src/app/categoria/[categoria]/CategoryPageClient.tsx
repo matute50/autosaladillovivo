@@ -1,11 +1,18 @@
 'use client';
 
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { ArrowLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import NewsCard from '@/components/NewsCard';
 import { Article } from '@/lib/types';
 import React from 'react'; // Don't forget to import React
+import { useNewsPlayerStore } from '@/store/useNewsPlayerStore';
+import { usePlayerStore } from '@/store/usePlayerStore';
+import { cn } from '@/lib/utils';
+
+// El reproductor (VideoSection) es un client component con SSR desactivado, igual que en el home.
+const VideoSection = dynamic(() => import('@/components/layout/VideoSection'), { ssr: false });
 
 interface CategoryPageClientProps {
   categoria: string;
@@ -13,6 +20,15 @@ interface CategoryPageClientProps {
 }
 
 const CategoryPageClient: React.FC<CategoryPageClientProps> = ({ categoria, initialData }) => {
+  const { currentSlide, isPlaying: isSlidePlaying } = useNewsPlayerStore();
+  const { currentVideo, isPreRollOverlayActive } = usePlayerStore();
+  // Esta página no montaba ningún reproductor: al dar play a una noticia el slide
+  // (y su audio) no se veía en ningún lado. Se monta VideoSection y se pinta solo
+  // cuando hay algo que reproducir (slide activo o video del reproductor), para no
+  // dejar una caja negra sobre el listado.
+  const isSlideActive = isSlidePlaying && !!currentSlide;
+  const showPlayer = isSlideActive || !!currentVideo || isPreRollOverlayActive;
+
   return (
     <div className="container mx-auto px-4 py-8">
       <div className="mb-8">
@@ -29,6 +45,12 @@ const CategoryPageClient: React.FC<CategoryPageClientProps> = ({ categoria, init
         <p className="text-muted-foreground">
           Explora las últimas noticias sobre {categoria}
         </p>
+      </div>
+
+      {/* Reproductor de la noticia: montado siempre (para que el audio y el iframe
+          existan apenas se da play) y visible solo cuando hay algo que reproducir. */}
+      <div className={cn("mb-8 mx-auto w-full max-w-3xl", !showPlayer && "hidden")}>
+        <VideoSection />
       </div>
 
       {initialData.length > 0 ? (

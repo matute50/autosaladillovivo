@@ -12,10 +12,11 @@ import CategoryCycler from './CategoryCycler';
 import { categoryMappings, type CategoryMapping } from '@/lib/categoryMappings';
 import { useNewsStore } from '@/store/useNewsStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
+import { useNewsPlayerStore } from '@/store/useNewsPlayerStore';
 import { useVolumeStore } from '@/store/useVolumeStore';
 import NoResultsCard from './NoResultsCard';
 import NewsCard from '../NewsCard';
-import { shuffleArray } from '@/lib/utils';
+import { shuffleArray, cn } from '@/lib/utils';
 
 interface DesktopLayoutProps {
   data: PageData;
@@ -31,6 +32,12 @@ const DesktopLayout = ({ data }: DesktopLayoutProps) => {
   const { isSearching, searchResults, searchLoading, handleSearch } = useNewsStore();
 
   const { playSpecificVideo, loadInitialPlaylist } = usePlayerStore();
+  const { currentSlide, isPlaying: isSlidePlaying } = useNewsPlayerStore();
+
+  // Bajo 1024px la columna del reproductor esta oculta (hidden lg:block): al dar play
+  // una noticia el slide quedaba invisible aunque el audio sonaba. Mientras hay un
+  // slide activo se muestra el reproductor en cualquier ancho de pantalla.
+  const isSlideActive = isSlidePlaying && !!currentSlide;
   const { volume, setVolume } = useVolumeStore();
 
   // Noticia principal y las últimas 10 noticias editadas
@@ -185,13 +192,13 @@ const DesktopLayout = ({ data }: DesktopLayoutProps) => {
             </div>
 
             {/* === COLUMNA CENTRAL: VIDEO + CARRUSEL (FIJA) === */}
-            <div className="hidden lg:block col-span-5 sticky top-0 h-screen">
+            <div className={cn("hidden lg:block col-span-5 sticky top-0 h-screen", isSlideActive && "max-lg:block max-lg:col-span-1 max-lg:h-auto")}>
               <div className="flex flex-col h-full gap-6 pt-0">
-                <div className="flex-shrink-0">
+                <div className={cn("flex-shrink-0", isSlideActive && "max-lg:fixed max-lg:inset-x-0 max-lg:top-0 max-lg:z-[60] max-lg:bg-black")}>
                   <VideoSection />
                 </div>
 
-                <div className="flex-1 overflow-y-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:'none'] [scrollbar-width:'none'] mt-[-9px] mb-4">
+                <div className={cn("flex-1 overflow-y-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:'none'] [scrollbar-width:'none'] mt-[-9px] mb-4", isSlideActive && "max-lg:hidden")}>
                   {isSearching ? (
                     searchLoading ? (
                       <div className="text-center p-4 text-foreground">Buscando...</div>

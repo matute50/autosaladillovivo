@@ -26,6 +26,11 @@ from difflib import SequenceMatcher
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
+import agents.image_extractor_agent as image_extractor_agent
+
+# Importar funciones de extracción de imágenes de la skill adaptada
+from agents.image_extractor_agent import extract_images_from_article
+
 try:
     import requests
     HAS_REQUESTS = True
@@ -282,6 +287,71 @@ def get_article_image_score(article: dict) -> int:
     return score_image_quality(img_url)
 
 
+def get_article_gallery_score(article: dict) -> float:
+    """
+    Calcula un score compuesto de calidad para la galería completa de un artículo.
+    Considera: cantidad de imágenes válidas, promedio de calidad individual, y ausencia de avisos.
+    Retorna un float entre 0 y 100. Mayor = mejor galería editorial.
+    """
+    images_urls = article.get('images_urls', [])
+    if not isinstance(images_urls, list):
+        images_urls = []
+
+    # Score base por tener al menos una imagen principal
+    main_score = get_article_image_score(article)
+
+    # Penalización si hay demasiadas imágenes (posible acumulación de avisos)
+    if len(images_urls) > 10:
+        main_score -= min(30, (len(images_urls) - 10) * 3)
+
+    # Bonus por tener múltiples imágenes editoriales (hasta 5)
+    bonus_imgs = min(5, max(0, len(images_urls) - 1))
+    main_score += bonus_imgs * 2
+
+    # Promedio de calidad de las URLs de la galería
+    url_scores = [score_image_quality(u) for u in images_urls if isinstance(u, str)]
+    avg_url_score = sum(url_scores) / len(url_scores) if url_scores else 0
+
+    # Score final ponderado: 60% imagen principal + 40% promedio de galería
+    composite = main_score * 0.6 + avg_url_score * 0.4
+    return max(0, min(100, composite))
+
+
+# Palabras clave que identifican una necrológica, fallecimiento o sepelio.
+# Se usan para NO generar audio ni slide a estas noticias (directiva editorial).
+_NECROLOGY_KEYWORDS = [
+    'necrolog', 'necrológica', 'necrologica', 'esquela', 'obituario', 'obituaria',
+    'fallecimient', 'falleció', 'fallecio', 'fallecido', 'fallecida', 'fallecidos',
+    'sepelio', 'velatorio', 'velor', 'velatorio', 'velatorio', 'inhumación', 'inhumacion',
+    'cremación', 'cremacion', 'partió a la eternidad', 'partio a la eternidad',
+    'en paz descanse', 'descanse en paz', 'q.e.p.d.', 'qepd', 'q.e.p.d', 'q e p d',
+    'exequias', 'misa de cuerpo presente', 'despedida del cuerpo',
+    'casa velatoria', 'servicio fúnebre', 'servicio funebre', 'funeraria',
+    'luto', 'con profundo pesar', 'con pesar comunican', 'fallece', 'muere',
+    'perdió la vida', 'perdio la vida', 'tras su deceso', 'deceso', 'decesos',
+]
+
+
+def es_noticia_necrologica(title: str = "", text: str = "", url: str = "") -> bool:
+    """
+    Determina si una noticia es necrológica, de fallecimiento o sepelio.
+    Analiza título, cuerpo y URL en busca de palabras clave típicas de esquelas,
+    obituarios y servicios fúnebres.
+    """
+    if not title and not text and not url:
+        return False
+    combined = f"{title} {text[:800]} {url}".lower()
+    # Normalizar: eliminar acentos para comparar sin importar variantes
+    import unicodedata
+    norm = unicodedata.normalize('NFKD', combined).encode('ascii', 'ignore').decode('ascii')
+    for kw in _NECROLOGY_KEYWORDS:
+        # Comparar tanto con acentos como sin acentos
+        kw_norm = unicodedata.normalize('NFKD', kw).encode('ascii', 'ignore').decode('ascii')
+        if kw in combined or kw_norm in norm:
+            return True
+    return False
+
+
 def is_local_or_regional(title, text="", url="", section=None):
     """
     Determina si una noticia es local o regional de Saladillo y su zona de influencia.
@@ -422,9 +492,10 @@ def deduplicate_batch(articles):
 
         # Aplicar prioridades:
         # 1. Si hay al menos un artículo con imagen, elegir el de mejor calidad de imagen
+        #    Tie-breaker: score compuesto de galería (cantidad + calidad promedio)
         if with_img:
-            # Ordenar por score de imagen (mayor es mejor)
-            with_img.sort(key=lambda a: get_article_image_score(a), reverse=True)
+            # Ordenar por score de imagen, luego por score de galería como desempate
+            with_img.sort(key=lambda a: (get_article_image_score(a), get_article_gallery_score(a)), reverse=True)
             chosen = with_img[0]
             discarded_in_group = len(with_img) - 1 + len(without_img)
             discarded_count += discarded_in_group
@@ -677,11 +748,43 @@ class ScraperAgent:
         images = []
         seen_keys = set()
 
+        # Patrón para detectar nombres de archivos de avisos publicitarios
+        # Incluye prefijos/sufijos comunes como 'aviso-', '-aviso', y nombres cortos típicos de negocios locales
+        _AVISO_PATTERN = re.compile(
+            r'(?:^|/)(?:aviso[_-]|[-_]aviso)' +  # aviso- o -aviso
+            r'|\.webp$|\.jpg$|\.jpeg$|\.png$',   # siempre verificar extensión después
+            re.I
+        )
+        # Palabras clave adicionales específicas para este sitio
+        # Solo incluir nombres que APAREZCAN EXCLUSIVAMENTE como avisos, NO como parte de noticias editoriales
+        _AD_KEYWORDS = [
+            'aviso', 'saizar', '_delia', ' Correcto', '-correcto',
+            # Negocios locales que aparecen SOLO como avisos publicitarios
+            'adn', 'molfino', 'rodimar', 'romag', 'sr-queso',
+            'super-cerdo', 'toribia', 'udes', 'polleria', 'gisela-brassesco',
+            'fanessi-electricidad', 'cerrajeria-jyt', 'cestel', 'pizza-a-full',
+            'massaccesi-chica', 'dionisio', 'rjv', 'verduleria2',
+            'credit', 'mader-plac', 'grassi-energia',
+            'delaire', 'remate', 'guias', 'enargas',
+            'psicosocial', 'itec', 'cespret', 'aviso-correcto-stm',
+            'aviso-pintureria-ampliado', 'bruno-construcciones',
+            'aviso-la-vienesa', 'alarfin', 'aviso-la-cantina', 'coop-sala',
+            'vtv', 'franco-lopez', 'aviso-martini', 'aviso-massaccesi',
+            'aviso-legislatura', 'jubilados', 'italiana',
+            'transportistas', 'salud-mental', 'incendio', 'rabia',
+            'academia', 'huracan'
+        ]
+
         def add_candidate(img_candidate):
             norm_url = normalize_image_url(img_candidate, base_url)
             if not norm_url or not isinstance(norm_url, str):
                 return
             lower = norm_url.lower()
+
+            # Extraer el basename para análisis de patrón
+            import re as _re
+            basename_match = _re.search(r'/([^/]+\.(?:webp|jpg|jpeg|png))$', lower)
+            basename = basename_match.group(1).lower() if basename_match else ''
 
             # Descartar logos, iconos, avatares, banners, pixels, widgets sociales y publicidad
             if any(k in lower for k in [
@@ -693,6 +796,15 @@ class ScraperAgent:
                 'maridel', 'estampadora', 'sorteo', 'promo'
             ]):
                 return
+
+            # Descartar imágenes con patrón claro de aviso publicitario
+            if 'aviso' in basename or 'aviso_' in basename or '_aviso' in basename:
+                return
+
+            # Descartar imágenes que coincidan con palabras clave de negocios locales (avisos frecuentes)
+            for keyword in _AD_KEYWORDS:
+                if keyword.lower() in basename:
+                    return
 
             # Si la imagen oficial del artículo tiene un año reciente (ej: 2026),
             # descartar imágenes de años viejos (2023, 2024, etc.) que corresponden a banners fijos
@@ -721,6 +833,28 @@ class ScraperAgent:
         # 1. Limpieza inicial: remover bloques ruidosos globales (header, footer, nav, aside, sidemenu)
         cleaned_html = re.sub(r'<(?:header|footer|aside|nav)[^>]*>.*?</(?:header|footer|aside|nav)>', '', html, flags=re.DOTALL | re.I)
         cleaned_html = re.sub(r'<div[^>]*class=[\x22\x27][^\x22\x27]*(?:sidemenu|recent-post|related-post|widget_shopping|td-related-row|jnews_related_post|related-posts|comments|post-comments)[^\x22\x27]*[\x22\x27].*?</div>', '', cleaned_html, flags=re.DOTALL | re.I)
+
+        # 1b. LIMPIEZA AGRESIVA ADICIONAL: Remover contenedores de publicidad y widgets comunes
+        ad_container_patterns = [
+            'td-block-sidebar-wrap', 'td_module_split', 'td_module_loop', 'td_block_wrap',
+            'sidebar-inner', 'widget-area', 'sidebar-widget', 'ad-container', 'adsense',
+            'google-ads', 'revcontent', 'outbrain', 'native-ad', 'advertorial',
+            'td-pullquote-wrap', 'td-social', 'td-mobile-trigger', 'td-logo-wrap',
+            'widget_shopping_cart', 'woocommerce', 'td-header-desktop', 'td-header-mobile',
+            'td-menu-wrap', 'td-cat-nav', 'td-cat-icon', 'td-more-from-cat',
+            'td-module-sponsored', 'td-sponsored', 'sponsored-content',
+            'td-comparison-table', 'td-fancy-box',
+            'td-related-news-title', 'td-rp-title',
+            'a2a_', 'addtoany', 'sharethis', 'sd-social',
+        ]
+        for pat in ad_container_patterns:
+            cleaned_html = re.sub(
+                rf'<div[^>]*class=[\x22\x27][^\x22\x27]*{pat}[\x22\x27][^>]*>.*?</div>',
+                '', cleaned_html, flags=re.DOTALL | re.I
+            )
+
+        # Limpiar también iframes de publicidad/embebidos externos
+        cleaned_html = re.sub(r'<iframe[^>]*src=[\x22\x27]https?://[^\x22\x27]+[^\x22\x27]*[\x22\x27][^>]*>.*?</iframe>', '', cleaned_html, flags=re.DOTALL | re.I)
 
         # 2. Aislar el contenedor del artículo buscando article o contenedores WordPress típicos
         scoped_html = None
@@ -851,12 +985,20 @@ class ScraperAgent:
 
         description = parser.meta_description or (parser.paragraphs[0] if parser.paragraphs else title)
 
-        # Extracción completa de fotos de la noticia y galerías garantizando Full HD
-        canonical_image = normalize_image_url(parser.meta_og_image, url) if parser.meta_og_image else None
-        gallery_images = self.extract_gallery_images(html, url, canonical_image)
+        # Extracción robusta de imágenes editoriales usando la skill adaptada
+        # Esta función filtra logos, banners y avisos publicitarios automáticamente
+        try:
+            gallery_images = extract_images_from_article(url, html)
+        except Exception as e:
+            print(f"  [ImageExtractor] Error extrayendo imágenes de {url}: {e}")
+            gallery_images = []
+
+        # Limitar a máximo 10 imágenes para evitar acumulación de avisos publicitarios
+        MAX_GALLERY_IMAGES = 10
+        gallery_images = gallery_images[:MAX_GALLERY_IMAGES] if len(gallery_images) > MAX_GALLERY_IMAGES else gallery_images
         # La imagen principal ES la imagen oficial de la noticia (og:image) o la primera de la galería validada
-        image_url = canonical_image or (gallery_images[0] if gallery_images else 'https://saladillovivo.vercel.app/default-og-image.png')
-        og_image_url = canonical_image or image_url
+        image_url = (gallery_images[0] if gallery_images else 'https://saladillovivo.vercel.app/default-og-image.png')
+        og_image_url = image_url
 
         url_hash = hashlib.md5(url.encode('utf-8')).hexdigest()
 
@@ -875,7 +1017,8 @@ class ScraperAgent:
             'categoria': category,
             'hash': url_hash,
             'scraped_at': datetime.now().isoformat(),
-            'created_at': datetime.now().isoformat()
+            'created_at': datetime.now().isoformat(),
+            'es_necrologica': es_noticia_necrologica(title, body_text, url)
         }
 
     def scrape_all(self, limit_per_source=10, existing_hashes=None):

@@ -244,14 +244,6 @@ class StorageAgent:
             hook_title = ai_data.get('titulo_gancho_imagen') or ai_data.get('titulo_gancho')
             if hook_title:
                 patch_payload['titulo_gancho_imagen'] = hook_title
-
-            # Campos para la Fábrica de Videos de Ara (Google Flow)
-            if ai_data.get('video_script'):
-                patch_payload['video_script'] = ai_data.get('video_script')
-            if ai_data.get('video_status'):
-                patch_payload['video_status'] = ai_data.get('video_status')
-            if ai_data.get('video_location_category'):
-                patch_payload['video_location_category'] = ai_data.get('video_location_category')
         else:
             original_title = ''
             radial_title = ''
@@ -364,3 +356,71 @@ class StorageAgent:
         except Exception as e:
             print(f"  [StorageAgent] Error buscando artículos pendientes: {e}")
             return []
+
+    # --------------------------------------------------------------------------
+    # ACTUALIZACIÓN DE VIDEO ARA
+    # --------------------------------------------------------------------------
+    def update_ara_script(self, article_id, script_data):
+        """
+        Guarda el guion estructurado (jsonb) y setea estado en 'guion_listo'.
+        """
+        payload = {'ara_script_blocks': script_data, 'video_status': 'guion_listo'}
+        return self._update_article_fields(article_id, payload)
+
+    def start_ara_generation(self, article_id):
+        """
+        Cambia el estado a 'generando' cuando se inicia la generación de clips.
+        """
+        return self._update_article_fields(article_id, {'video_status': 'generando'})
+
+    def save_ara_clips(self, article_id, clip_urls):
+        """
+        Guarda las URLs o rutas de los clips MP4 generados (array jsonb).
+        """
+        payload = {
+            'ara_video_clips': clip_urls,
+            'video_status': 'completado'
+        }
+        return self._update_article_fields(article_id, payload)
+
+    def finalize_ara_video(self, article_id, final_url):
+        """
+        Guarda la URL del video final ensamblado y marca como completado.
+        """
+        payload = {
+            'ara_video_final_url': final_url,
+            'video_status': 'completado'
+        }
+        return self._update_article_fields(article_id, payload)
+
+    def log_ara_error(self, article_id, error_msg):
+        """
+        Registra un error específico en ara_error_log y cambia status a 'error'.
+        """
+        payload = {
+            'ara_error_log': error_msg,
+            'video_status': 'error'
+        }
+        return self._update_article_fields(article_id, payload)
+
+    def _update_article_fields(self, article_id, fields):
+        """Helper genérico para patches parciales."""
+        fields['updatedAt'] = datetime.now().isoformat()
+        headers = self.get_headers(return_representation=True)
+        try:
+            resp = requests.patch(
+                self.base_rest_url,
+                params={'id': f'eq.{article_id}'},
+                headers=headers,
+                json=fields,
+                timeout=15
+            )
+            if resp.status_code in (200, 204):
+                print(f"  [StorageAgent] Video Ara campos actualizados para ID {article_id}")
+                return True
+            else:
+                print(f"  [StorageAgent] Error actualizando campos Ara ({resp.status_code}): {resp.text[:150]}")
+                return False
+        except Exception as e:
+            print(f"  [StorageAgent] Excepción al actualizar campos Ara: {e}")
+            return False

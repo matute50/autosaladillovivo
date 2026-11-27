@@ -1,0 +1,20 @@
+{
+  "visual_scene_prompt": "Medium journalistic shot outdoors in downtown Saladillo, Buenos Aires province.",
+  "blocks": [
+    {
+      "block_index": 1,
+      "speech_es": "Este viernes el Centro de Formación Rural de Saladillo abrió sus puertas para mostrar lo que sus alumnos producen cada día con orgullo y dedicación.",
+      "veo_prompt": "[The young female host speaks in a calm, warm, soft, and clear Rioplatense Spanish accent from the interior of Buenos Aires Province, Argentina: \"Este viernes el Centro de Formación Rural de Saladillo abrió sus puertas para mostrar lo que sus alumnos producen cada día con orgullo y dedicación.\", natural warm eye contact, gentle hand gestures, matching the emotional tone of the story] luminous and engaging cadence. Cinematic medium vertical shot, realistic video quality. [Background: natural outdoor daylight scene, static camera position] Seamless continuation, no cuts, no transitions, no fade effects."
+    },
+    {
+      "block_index": 2,
+      "speech_es": "Estudiantes de los dos ciclos expusieron proyectos agropecuarios, forestales, alimentarios y artesanales llenos de creatividad.",
+      "veo_prompt": "[The young female host speaks in a calm, warm, soft, and clear Rioplatense Spanish accent from the interior of Buenos Aires Province, Argentina: Continuing seamlessly from previous clip without any pause or cut, same posture and expression carrying forward: \"Estudiantes de los dos ciclos expusieron proyectos agropecuarios, forestales, alimentarios y artesanales llenos de creatividad.\", natural warm eye contact, gentle hand gestures, matching the emotional tone of the story] luminous and engaging cadence. Cinematic medium vertical shot, realistic video quality. [Background: natural outdoor daylight scene, static camera position] Seamless continuation, no cuts, no transitions, no fade effects."
+    },
+    {
+      "block_index": 3,
+      "speech_es": "Frutas, verduras, lácteos, carnes y artesanías completaron la oferta gastronómica y cultural que atrajo a toda la comunidad. Toda la información, en Saladillo Vivo.",
+      "veo_prompt": "[The young female host speaks in a calm, warm, soft, and clear Rioplatense Spanish accent from the interior of Buenos Aires Province, Argentina: Continuing seamlessly from previous clip without any pause or cut, same posture and expression carrying forward: \"Frutas, verduras, lácteos, carnes y artesanías completaron la oferta gastronómica y cultural que atrajo a toda la comunidad. Toda la información, en Saladillo Vivo.\", natural warm eye contact, gentle hand gestures, matching the emotional tone of the story] luminous and engaging cadence. Cinematic medium vertical shot, realistic video quality. [Background: natural outdoor daylight scene, static camera position] Direct stop at end, no fade out, no fade in at start."
+    }
+  ]
+}
