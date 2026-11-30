@@ -11,7 +11,6 @@ import { usePlayerStore } from '@/store/usePlayerStore';
 import { useNewsPlayerStore } from '@/store/useNewsPlayerStore';
 import { CategoryMapping } from '@/lib/categoryMappings';
 
-// Definir las categorías elegibles para el inicio aleatorio
 const INITIAL_TV_CATEGORIES: CategoryMapping[] = [
   { display: 'Saladillo Canta', dbCategory: 'clips' },
   { display: 'Gente de Acá', dbCategory: 'export' },
@@ -23,19 +22,13 @@ const TvModeLayout = () => {
   const { isPlaying, setViewMode, loadInitialPlaylist } = usePlayerStore();
   const { isPlaying: isNewsPlaying } = useNewsPlayerStore();
   const [initialTvCategory, setInitialTvCategory] = useState<CategoryMapping | undefined>(undefined);
-
-  useEffect(() => {
-    const randomIndex = Math.floor(Math.random() * INITIAL_TV_CATEGORIES.length);
-    setInitialTvCategory(INITIAL_TV_CATEGORIES[randomIndex]);
-    loadInitialPlaylist(null);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [isOverlayVisible, setIsOverlayVisible] = useState(true);
+  const [isCarouselVisible, setIsCarouselVisible] = useState(true);
+  const [isFullScreen, setIsFullScreen] = useState(false);
 
   const onSearchSubmit = useCallback((term: string) => {
     handleSearch(term);
   }, [handleSearch]);
-
-  const [isOverlayVisible, setIsOverlayVisible] = useState(true);
-  const [isCarouselVisible, setIsCarouselVisible] = useState(true);
 
   const toggleOverlays = useCallback(() => {
     setIsOverlayVisible(prev => !prev);
@@ -80,7 +73,6 @@ const TvModeLayout = () => {
     };
   }, []);
 
-
   // Volver a modo diario al salir de pantalla completa (ESC o manual) (v28.2)
   useEffect(() => {
     const handleFSChange = () => {
@@ -91,12 +83,10 @@ const TvModeLayout = () => {
         setViewMode('diario');
       }
     };
-
+    
     document.addEventListener('fullscreenchange', handleFSChange);
     return () => document.removeEventListener('fullscreenchange', handleFSChange);
   }, [setViewMode]);
-
-  const [isFullScreen, setIsFullScreen] = useState(false);
 
   const toggleFullScreen = useCallback(() => {
     if (!document.fullscreenElement) {
@@ -116,7 +106,6 @@ const TvModeLayout = () => {
   }, [setViewMode]);
 
   return (
-
     <div
       className="relative h-screen w-screen overflow-hidden bg-black"
     >
@@ -139,66 +128,41 @@ const TvModeLayout = () => {
           </motion.div>
         )}
       </AnimatePresence>
-      {/* 3. UI Overlay - IMPORTANTE: pointer-events-none para no bloquear el fondo */}
       <div
-        className={`absolute inset-0 z-30 flex flex-col justify-between h-full transition-opacity duration-500 ease-in-out pointer-events-none will-change-[opacity] ${isOverlayVisible ? 'opacity-100' : 'opacity-0'}`}
-
+        className={`bg-gradient-to-t from-black/80 to-transparent p-8 ${isOverlayVisible ? 'pointer-events-auto' : 'pointer-events-none'}`}
       >
-        <div
-          className={`bg-gradient-to-b from-black/80 to-transparent p-8 ${isOverlayVisible ? 'pointer-events-auto' : 'pointer-events-none'}`}
-
-        >
-          <div className="bg-black/10 backdrop-blur-lg shadow-lg shadow-black/50 rounded-md p-4 inline-block">
-            <Image
-              src="/FONDO_OSCURO.png"
-              alt="Saladillo Vivo Logo"
-              width={288}
-              height={72}
-              className="h-auto w-72 object-contain"
-              priority
-            />
-          </div>
-        </div>
-
-        <div
-          className={`bg-gradient-to-t from-black/80 to-transparent p-8 ${isOverlayVisible ? 'pointer-events-auto' : 'pointer-events-none'}`}
-
-        >
+        <div className="bg-gradient-to-t from-black/80 to-transparent p-8 ${isOverlayVisible ? 'pointer-events-auto' : 'pointer-events-none'}">
           <div className="flex justify-between items-end">
             <div
-              className={isOverlayVisible ? 'pointer-events-auto' : 'pointer-events-none'} // Permitir eventos de mouse solo si es visible
-
+              className={isOverlayVisible ? 'pointer-events-auto' : 'pointer-events-none'}
             >
               <TvContentRail
                 searchResults={searchResults}
                 isSearching={isSearching}
                 searchLoading={searchLoading}
-                initialCategory={initialTvCategory} // Pasa la categoría inicial aleatoria
-                isVisible={isCarouselVisible} // Pasa la visibilidad al carrusel
-                onVideoSelect={hideOverlays} // Ocultar overlays al elegir video
+                initialCategory={initialTvCategory}
+                isVisible={isCarouselVisible}
+                onVideoSelect={hideOverlays}
               />
             </div>
           </div>
         </div>
-
-        <div
-          className={`absolute top-4 right-4 z-[60] flex items-center gap-2 ${isOverlayVisible ? 'pointer-events-auto' : 'pointer-events-none'}`}
-
-        >
-          <div className="rounded-md p-2 bg-black/10 backdrop-blur-lg shadow-lg shadow-black/50">
-            <VideoControls
-              showControls={isOverlayVisible}
-              onToggleFullScreen={toggleFullScreen}
-              isFullScreen={isFullScreen}
-              onSwitchToDailyMode={handleSwitchToDailyMode}
-              onSearchSubmit={onSearchSubmit}
-            />
-          </div>
+      </div>
+      <div
+        className={`absolute top-4 right-4 z-[60] flex items-center gap-2 ${isOverlayVisible ? 'pointer-events-auto' : 'pointer-events-none'}`}
+      >
+        <div className="rounded-md p-2 bg-black/10 backdrop-blur-lg shadow-lg shadow-black/50">
+          <VideoControls
+            showControls={isOverlayVisible}
+            onToggleFullScreen={toggleFullScreen}
+            isFullScreen={isFullScreen}
+            onSwitchToDailyMode={handleSwitchToDailyMode}
+            onSearchSubmit={onSearchSubmit}
+          />
         </div>
       </div>
     </div>
   );
-
 };
 
 export default TvModeLayout;
