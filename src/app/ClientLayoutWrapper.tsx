@@ -3,9 +3,8 @@
 import React, { useEffect } from 'react';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
-import PreloadIntros from '@/components/PreloadIntros';
+import dynamic from 'next/dynamic';
 import { usePlayerStore } from '@/store/usePlayerStore';
-
 import StreamListener from '@/components/StreamListener';
 
 interface ClientLayoutWrapperProps {
@@ -18,6 +17,11 @@ export default function ClientLayoutWrapper({ children }: ClientLayoutWrapperPro
   }, []);
 
   const viewMode = usePlayerStore(state => state.viewMode);
+
+  // Carga diferida del componente de precarga
+  const PreloadIntros = dynamic(() => import('@/components/PreloadIntros'), {
+    ssr: false,
+  });
 
   return (
     <>

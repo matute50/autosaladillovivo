@@ -7,34 +7,20 @@ import Image from 'next/image';
 import { useVolumeStore } from '@/store/useVolumeStore';
 import { motion, AnimatePresence } from 'framer-motion';
 
-// Subcomponent to Isolate Timer Logic from Parent Re-renders
-const IntroLayer = ({
-  video,
-  onFinish
-}: {
-  video: any,
-  onFinish: () => void
-}) => {
-  // Use a ref to keep the latest callback without triggering effect re-runs
+const IntroLayer = ({ video, onFinish }: { video: any; onFinish: () => void }) => {
   const onFinishRef = useRef(onFinish);
-
-  // Update ref on every render when onFinish changes
   useEffect(() => {
     onFinishRef.current = onFinish;
   }, [onFinish]);
 
   useEffect(() => {
-    // STRICT TIMER: 4100ms Hard Cut
     const timer = setTimeout(() => {
       if (onFinishRef.current) {
         onFinishRef.current();
       }
     }, 4100);
-
-    return () => {
-      clearTimeout(timer);
-    };
-  }, []); // EMPTY ARRAY: NEVER RESET
+    return () => clearTimeout(timer);
+  }, []);
 
   if (!video) return null;
 
@@ -57,19 +43,14 @@ const TvBackgroundPlayer = () => {
     currentVideo,
     handleOnEnded,
     isPlaying,
-
-    // Zero-Branding State
     isPreRollOverlayActive,
     overlayIntroVideo,
     isContentPlaying,
-
-    // Actions
-    finishIntro
+    finishIntro,
   } = usePlayerStore();
 
   const { volume, isMuted, setVolume } = useVolumeStore();
 
-  // Combine actions for the timer callback
   const handleIntroFinish = () => {
     finishIntro();
   };
@@ -78,7 +59,7 @@ const TvBackgroundPlayer = () => {
     return (
       <div className="absolute inset-0 z-0">
         <Image
-          src="/FONDO OSCURO.PNG"
+          src="/FONDO_OSCURO.webp"
           alt="Background"
           fill
           className="object-cover"
@@ -91,9 +72,7 @@ const TvBackgroundPlayer = () => {
 
   return (
     <div className="absolute inset-0 z-0 bg-black">
-
       {/* CAPA SUPERIOR: Intro Overlay (Zero-Branding) */}
-      {/* We use a key on IntroLayer to force full remount if video ID changes */}
       <AnimatePresence>
         {isPreRollOverlayActive && overlayIntroVideo && (
           <IntroLayer
@@ -123,8 +102,6 @@ const TvBackgroundPlayer = () => {
       )}
 
       <div className="absolute inset-0 bg-black/20 pointer-events-none z-40" />
-
-      {/* Cinematic Bars Overlay */}
       <AnimatePresence>
         {!isPlaying && (
           <>
