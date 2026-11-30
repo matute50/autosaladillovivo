@@ -6,7 +6,7 @@ const centuryGothic = localFont({
       style: 'normal',
     },
     {
-      path: '/home/matias/saladillo-vivo-pro/public/fonts/CenturyGothic-Bold.woff2',
+      path: '/fonts/CenturyGothic-Bold.woff2',
       weight: '700',
       style: 'normal',
     },
