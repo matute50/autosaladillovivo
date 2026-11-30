@@ -7,10 +7,9 @@ import { Play } from 'lucide-react';
 import { useNewsPlayerStore } from '@/store/useNewsPlayerStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
 import { useVolumeStore } from '@/store/useVolumeStore';
-import { getHighResolutionImageUrl } from '@/lib/utils';
-import { cn } from '@/lib/utils';
+import { cn, getHighResolutionImageUrl } from '@/lib/utils';
 import { format } from 'date-fns';
-import { SlideMedia } from 'react-player';
+import { SlideMedia } from '@/lib/types';
 
 interface NewsCardProps {
   newsItem: any;
