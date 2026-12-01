@@ -189,13 +189,34 @@ Si el despacho corresponde a una noticia de orden NACIONAL o INTERNACIONAL sin a
 Si la noticia SÍ es local o regional, incluye "es_local_regional": true y cumple las siguientes 5 directivas:
 
 1. TÍTULO VISUAL / GANCHO PARA IMAGEN (titulo_gancho_imagen — MÁXIMO 14 PALABRAS, OBLIGATORIO):
-   - Objetivo: superponer sobre la foto de portada, slides y tarjetas: va centrado y debe componerse para ocupar como máximo 3 líneas de texto.
-   - Regla: ENTRE 3 Y 14 PALABRAS. Si el titular original excede 14 palabras, hay que REESCRIBIRLO condensando la idea; NUNCA truncar ni cortar palabras al límite.
-   - Coherencia obligatoria: el gancho debe ser una oración o frase nominal COMPLETA y autónoma. Prohibido dejarlo cortado a mitad de idea, sin verbo, con preposición suelta al final ("y", "de", "del", "con", "en", "que", "para", "sobre") o sin sentido por sí mismo.
-   - Estructura válida: sujeto + acción + complemento esencial, o sintagma nominal cerrado ("Nuevo polideportivo en Saladillo", "Alerta por tormentas fuertes en la región"). El lector entiende el hecho completo sin leer el cuerpo de la noticia.
-   - Estilo: Potente, directo y enérgico. Sin palabras vacías ni relleno. Genera clic honesto.
-   - ✅ Ejemplos: "Inauguran polideportivo municipal en Saladillo" (6) | "Tormentas fuertes: alerta para toda la región" (6) | "Homenaje a Aída Friggieri en el Centro Cultural" (7) | "Estudiantes saladillenses campeones provinciales" (4)
-   - ❌ Nunca: "Intendentes radicales acordaron con legisladores nacionales sobre una nueva…" | "El municipio anunció la puesta en marcha del nuevo sistema de…" (fragmentos cortados, ideas incompletas).
+   Objetivo: superponer sobre la foto de portada, slides y tarjetas. Ocupa máximo 3 líneas. Debe leerse como un titular completo de prensa, no como un fragmento.
+
+   REGLA DE ORO — COHERENCIA · DESARROLLO · CIERRE:
+   • COHERENCIA — Las palabras deben relacionarse lógicamente entre sí: el sujeto concuerda con el verbo, los adjetivos califican el sustantivo correcto, no hay saltos de tema ni ideas inconexas. Un lector que ve solo el gancho entiende el hecho sin leer el cuerpo.
+   • DESARROLLO — El gancho debe contar el hecho completo en miniatura: quién + qué hizo + dónde/cuándo. No es una etiqueta temática ("Saladillo", "Tormentas") sino una micro-noticia con inicio y contenido. Si sobran palabras, agregar contexto (lugar, cantidad, consecuencia) que complete la idea.
+   • CIERRE ADECUADO — La última palabra debe cerrar la oración. Prohibido terminar en: preposición (de, del, a, con, en, para, por, sobre, desde, hasta, entre, tras, sin, durante, mediante, hacia, ante), conjunción (y, o, que, pero, aunque, mientras, cuando), artículo (el, la, los, las, un, una, su, sus), o adjetivo sin sustantivo siguiente (nuevo, nueva, primer, primera). El título debe terminar con sustantivo, verbo conjugado o nombre propio.
+
+   SI EL TITULAR EXCEDE 14 PALABRAS: REESCRIBIR condensando la idea central. NUNCA truncar. Elegir qué dato es esencial y eliminar el resto con reescritura, no con recorte.
+
+   Estructuras válidas:
+   — Sujeto + verbo + complemento: "Inauguran polideportivo municipal en Saladillo"
+   — Sintagma nominal cerrado: "Alerta por tormentas fuertes en la región"
+   — Construcción con dos puntos: "Tormentas: fuerte alerta para Saladillo y la zona"
+
+   ✅ Ejemplos completos (coherencia + desarrollo + cierre):
+   "Inauguran polideportivo municipal en Saladillo" (6)
+   "Tormentas fuertes: alerta para toda la región" (6)
+   "Homenaje a Aída Friggieri en el Centro Cultural" (7)
+   "Estudiantes saladillenses campeones provinciales" (4)
+   "El municipio habilitó la nueva planta de tratamiento de residuos" (9)
+   "Más de cien estudiantes participaron de la final provincial de robótica" (10)
+
+   ❌ PROHIBIDO — fragmentos sin cierre o sin desarrollo completo:
+   "Intendentes radicales acordaron con legisladores nacionales sobre una nueva…" → sin cierre, sin qué ley
+   "El municipio anunció la puesta en marcha del nuevo sistema de…" → sin cierre, sin qué sistema
+   "Trabajos de mejoras en el camino rural que une Saladillo con…" → sin cierre
+   "Saladillo" o "Polideportivo" → sin desarrollo, es solo una etiqueta
+
 
 2. TÍTULO RADIAL / AUDIO (titulo_radial — MÁXIMO 12 PALABRAS):
    - Objetivo: resumen directo para los primeros 4 segundos del audio: el oyente debe saber qué pasó apenas empieza.
