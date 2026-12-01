@@ -41,7 +41,7 @@ const NewsCard: React.FC<NewsCardProps> = ({ newsItem, index = 0, className = ''
   };
 
   // Tanto en noticia destacada como en tarjetas de la grilla se muestra el título completo
-  // limitado a 14 palabras; line-clamp-3 y la tipografía responsiva fluida (cqw) dan el control visual.
+  // limitado a 14 palabras; la tipografía responsiva fluida (cqw) asegura que entre entero sobre la imagen.
   const title = truncateWords(cleanFull(rawTitle) || cleanFull(ganchoImagen), 14);
 
   const finalImageUrl = getHighResolutionImageUrl(newsItem.image_url || newsItem.imageUrl);
@@ -131,8 +131,8 @@ const NewsCard: React.FC<NewsCardProps> = ({ newsItem, index = 0, className = ''
     if (featured) {
       if (len > 100) {
         return {
-          fontSize: 'clamp(0.85rem, 2.7cqw, 1.25rem)',
-          lineHeight: '1.18',
+          fontSize: 'clamp(0.78rem, 2.6cqw, 1.2rem)',
+          lineHeight: '1.15',
           className: 'text-xs sm:text-sm md:text-base lg:text-lg',
         };
       } else if (len > 70) {
@@ -159,8 +159,8 @@ const NewsCard: React.FC<NewsCardProps> = ({ newsItem, index = 0, className = ''
     // Tarjetas estándar (grid, carrusel, columnas)
     if (len > 100) {
       return {
-        fontSize: 'clamp(0.68rem, 3.2cqw, 0.85rem)',
-        lineHeight: '1.16',
+        fontSize: 'clamp(0.6rem, 3.1cqw, 0.8rem)',
+        lineHeight: '1.1',
         className: 'text-[10px] sm:text-[11px] md:text-xs',
       };
     } else if (len > 70) {
@@ -224,23 +224,25 @@ const NewsCard: React.FC<NewsCardProps> = ({ newsItem, index = 0, className = ''
         )}
 
         {/* Contenedor de Botón Play y Título sobre la imagen:
-            el título queda ceñido al margen inferior de la imagen (padding de fondo mínimo) */}
+            el título queda ceñido al margen inferior de la imagen (padding de fondo mínimo).
+            Botón y separación escalan con el ancho de la tarjeta (cqw) para que un título
+            de hasta 14 palabras entre entero incluso en tarjetas chicas (194px). */}
         <div className={cn(
           "absolute inset-x-0 bottom-0 z-30 flex flex-col items-center justify-end pointer-events-none",
           isFeatured ? "px-4 sm:px-4 md:px-5 pb-1.5" : "px-2 sm:px-2.5 md:px-3 pb-1"
         )}>
-          {/* Botón Play: en noticia principal 25% más grande y 60px arriba del título */}
+          {/* Botón Play: en noticia principal más grande y arriba del título; en tarjetas chicas se achica */}
           <div className={cn(
             "flex items-center justify-center",
-            isFeatured ? "mb-[60px]" : "mb-[20px]"
+            isFeatured ? "mb-[clamp(28px,11cqw,60px)]" : "mb-[clamp(6px,6cqw,20px)]"
           )}>
             <div
               className={cn(
                 "flex items-center justify-center rounded-full border border-white/80 shadow-2xl shadow-black/70 backdrop-blur-md bg-black/45 transition-all duration-300",
                 "group-hover:bg-[#003399] group-hover:scale-110 group-hover:border-white",
                 isFeatured
-                  ? "w-[70px] h-[70px] sm:w-[80px] sm:h-[80px] group-hover:shadow-[0_0_40px_rgba(0,102,255,0.95),0_0_75px_rgba(0,153,255,0.65)]"
-                  : "w-10 h-10 sm:w-11 sm:h-11 group-hover:shadow-[0_0_25px_rgba(0,102,255,0.75)]"
+                  ? "w-[clamp(44px,20cqw,80px)] h-[clamp(44px,20cqw,80px)] group-hover:shadow-[0_0_40px_rgba(0,102,255,0.95),0_0_75px_rgba(0,153,255,0.65)]"
+                  : "w-[clamp(26px,14cqw,44px)] h-[clamp(26px,14cqw,44px)] group-hover:shadow-[0_0_25px_rgba(0,102,255,0.75)]"
               )}
             >
               <Play
@@ -260,7 +262,7 @@ const NewsCard: React.FC<NewsCardProps> = ({ newsItem, index = 0, className = ''
                 lineHeight: typography.lineHeight
               }}
               className={cn(
-                "font-bold text-white tracking-normal drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)] group-hover:text-blue-200 transition-colors break-words text-center line-clamp-3",
+                "font-bold text-white tracking-normal drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)] group-hover:text-blue-200 transition-colors break-words text-center",
                 typography.className
               )}
             >
