@@ -52,6 +52,31 @@ def _is_valid_image_url(url: str) -> bool:
     return True
 
 
+def _gancho_is_coherent(gancho: str) -> Tuple[bool, str]:
+    """Valida que titulo_gancho_imagen sea completo y coherente (3-14 palabras, sin corte brusco)."""
+    if not gancho:
+        return True, ""  # no es error: el gancho puede faltar, se genera por fallback
+    g = gancho.strip()
+    words = g.split()
+    if len(words) > 14:
+        return False, f"titulo_gancho_imagen demasiado largo ({len(words)} palabras, máximo 14)"
+    if len(words) < 3:
+        return False, f"titulo_gancho_imagen muy corto ({len(words)} palabras, mínimo 3)"
+    if '...' in g or '…' in g:
+        return False, "titulo_gancho_imagen contiene puntos suspensos — redacción incompleta"
+    last = words[-1].lower().strip(',.¡!¿?;:')
+    _DANGLING = {
+        'y', 'o', 'u', 'e', 'de', 'del', 'al', 'a', 'con', 'en', 'para',
+        'por', 'que', 'se', 'sus', 'su', 'un', 'una', 'el', 'la', 'los',
+        'las', 'lo', 'sobre', 'desde', 'hasta', 'entre', 'tras', 'sin',
+        'según', 'como', 'donde', 'cuando', 'mientras', 'aunque', 'pero',
+        'durante', 'mediante', 'hacia', 'ante', 'pese', 'salvo', 'cabe',
+    }
+    if last in _DANGLING:
+        return False, f"titulo_gancho_imagen termina en '{last}' — frase incompleta, revisar redacción"
+    return True, "OK"
+
+
 def _title_is_radial_friendly(title: str) -> Tuple[bool, str]:
     """Verifica si el título es apto para locución radial (longitud, formato). Retorna (válido, sugerencia)."""
     if not title:
@@ -275,11 +300,17 @@ class QAAuditor:
             res.add_issue('filter', 'error', 'Artículo clasificado como noticia no local/internacional, no debería publicarse')
             return res
 
-        # 2. Calidad del título
+        # 2. Calidad del título radial
         title = article.get('titulo_ia') or article.get('title', '')
         ok, tip = _title_is_radial_friendly(title)
         if not ok:
             res.add_issue('titulo_ia', 'warning', tip)
+
+        # 2b. Calidad del gancho de imagen (coherencia y límite de palabras)
+        gancho = article.get('titulo_gancho_imagen', '')
+        ok, tip = _gancho_is_coherent(gancho)
+        if not ok:
+            res.add_issue('titulo_gancho_imagen', 'warning', tip)
 
         # 3. Calidad del cuerpo
         body = article.get('contenido_ia') or article.get('text', '')

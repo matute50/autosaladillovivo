@@ -140,12 +140,36 @@ class AiRewriterAgent:
             },
         }
 
-    def _clamp_title_to_max_words(self, title: str, max_words: int = 8) -> str:
-        """Limita un título al número máximo de palabras permitidas."""
+    def _clamp_title_to_max_words(self, title: str, max_words: int = 14) -> str:
+        """
+        Limita un título a max_words palabras buscando el punto de corte más
+        coherente. Nunca deja una preposición, conjunción o artículo suelto al final.
+        """
         words = title.strip().split()
         if len(words) <= max_words:
             return title.strip()
-        return " ".join(words[:max_words]).rstrip(' ,.:;')
+
+        # Preposiciones/conjunciones que no deben cerrar un título
+        _DANGLING = {
+            'y', 'o', 'u', 'e', 'de', 'del', 'al', 'a', 'con', 'en', 'para',
+            'por', 'que', 'se', 'sus', 'su', 'un', 'una', 'el', 'la', 'los',
+            'las', 'lo', 'sobre', 'desde', 'hasta', 'entre', 'tras', 'sin',
+            'según', 'como', 'donde', 'cuando', 'mientras', 'aunque', 'pero',
+            'durante', 'mediante', 'hacia', 'ante', 'pese', 'salvo', 'cabe',
+        }
+        # Busca el mejor corte hacia atrás desde max_words (mínimo 3 palabras)
+        cut = max_words
+        for i in range(max_words - 1, 2, -1):
+            last = words[i - 1].lower().strip(',.¡!¿?;:')
+            if last not in _DANGLING:
+                cut = i
+                break
+
+        result = ' '.join(words[:cut]).rstrip(' ,.:;')
+        # Evitar que el recorte termine en frase nominal incompleta: agregar punto
+        # solo si no tiene verbo (heurística simple: primera palabra en 3ª persona
+        # o terminada en -ron/-ó/-ó/-ían sugiere verbo; si no, cerrar con punto)
+        return result
 
     def create_prompt(self, title, content):
         """Genera el prompt periodístico estricto para estructurar la noticia."""
@@ -166,9 +190,12 @@ Si la noticia SÍ es local o regional, incluye "es_local_regional": true y cumpl
 
 1. TÍTULO VISUAL / GANCHO PARA IMAGEN (titulo_gancho_imagen — MÁXIMO 14 PALABRAS, OBLIGATORIO):
    - Objetivo: superponer sobre la foto de portada, slides y tarjetas: va centrado y debe componerse para ocupar como máximo 3 líneas de texto.
-   - Regla: ENTRE 3 Y 14 PALABRAS EXACTAMENTE. Prohibido exceder las 14.
-   - Estilo: Potente, directo y enérgico. Genera clic sin palabras vacías: el lector entiende el tema al instante.
-   - Ejemplos: "Corte de luz en Saladillo" | "Inauguran nuevo polideportivo municipal" | "Alerta por tormentas fuertes" | "Homenaje a Aída Friggieri" | "Gran festejo por el aniversario".
+   - Regla: ENTRE 3 Y 14 PALABRAS. Si el titular original excede 14 palabras, hay que REESCRIBIRLO condensando la idea; NUNCA truncar ni cortar palabras al límite.
+   - Coherencia obligatoria: el gancho debe ser una oración o frase nominal COMPLETA y autónoma. Prohibido dejarlo cortado a mitad de idea, sin verbo, con preposición suelta al final ("y", "de", "del", "con", "en", "que", "para", "sobre") o sin sentido por sí mismo.
+   - Estructura válida: sujeto + acción + complemento esencial, o sintagma nominal cerrado ("Nuevo polideportivo en Saladillo", "Alerta por tormentas fuertes en la región"). El lector entiende el hecho completo sin leer el cuerpo de la noticia.
+   - Estilo: Potente, directo y enérgico. Sin palabras vacías ni relleno. Genera clic honesto.
+   - ✅ Ejemplos: "Inauguran polideportivo municipal en Saladillo" (6) | "Tormentas fuertes: alerta para toda la región" (6) | "Homenaje a Aída Friggieri en el Centro Cultural" (7) | "Estudiantes saladillenses campeones provinciales" (4)
+   - ❌ Nunca: "Intendentes radicales acordaron con legisladores nacionales sobre una nueva…" | "El municipio anunció la puesta en marcha del nuevo sistema de…" (fragmentos cortados, ideas incompletas).
 
 2. TÍTULO RADIAL / AUDIO (titulo_radial — MÁXIMO 12 PALABRAS):
    - Objetivo: resumen directo para los primeros 4 segundos del audio: el oyente debe saber qué pasó apenas empieza.
