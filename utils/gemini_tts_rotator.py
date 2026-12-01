@@ -3,7 +3,8 @@ Rotador inteligente de 14 keys Gemini TTS (sin tarjeta, sin billing).
 Round-robin con control de cuota diaria y fallback automático.
 
 Keys: GEMINI_API_KEY_01.._14 en .env o .hermes/.env
-Voz: gemini-2.5-flash-preview-tts con SOUL.md rioplatense.
+Voz: Aoede con SOUL.md rioplatense.
+Modelo: configurable por env GEMINI_TTS_MODEL (familia Gemini TTS 3.8).
 """
 import os
 import io
@@ -18,6 +19,19 @@ logger = logging.getLogger("Gemini_TTS_Rotator")
 
 # Voz Google para TTS rioplatense
 GEMINI_VOICE = "Aoede"
+
+# Modelo TTS por defecto (familia 3.8: 2.5-flash-preview-tts se apaga el 18/12/2026)
+GEMINI_TTS_MODEL_DEFAULT = "gemini-3.8-flash-tts"
+
+
+def is_wav_payload(data: bytes) -> bool:
+    """¿El payload ya es un contenedor WAV completo (cabecera RIFF/WAVE)?
+
+    Las familias 3.8 devuelven WAV con header; 2.5-preview devolvía PCM crudo.
+    La comparte el rotador (REST) y el SDK del AudioGeneratorAgent para no pisar
+    el sample rate del audio al re-envolverlo.
+    """
+    return len(data) > 12 and data[:4] == b"RIFF" and data[8:12] == b"WAVE"
 
 # Cuota diaria por key (Gemini Free Tier ~15 RPM, generoso)
 DAILY_LIMIT_REQUESTS = 1500
@@ -150,6 +164,10 @@ class GeminiTTSRotator:
         logger.warning("Gemini TTS: ninguna key disponible generó audio")
         return None
 
+    def _model(self) -> str:
+        """Modelo TTS activo: env GEMINI_TTS_MODEL o default de la familia 3.8."""
+        return os.getenv("GEMINI_TTS_MODEL") or GEMINI_TTS_MODEL_DEFAULT
+
     def _synthesize_once(self, key: str, prompt: str) -> Optional[bytes]:
         """Un intento de síntesis con una key específica (REST)."""
         idx = self.keys.index(key) + 1
@@ -159,7 +177,7 @@ class GeminiTTSRotator:
 
             resp = requests.post(
                 "https://generativelanguage.googleapis.com/v1beta/models/"
-                f"gemini-2.5-flash-preview-tts:generateContent?key={key}",
+                f"{self._model()}:generateContent?key={key}",
                 json={
                     "contents": [{"parts": [{"text": prompt}]}],
                     "generationConfig": {
@@ -196,9 +214,14 @@ class GeminiTTSRotator:
                 inline = part.get("inlineData") or {}
                 raw = inline.get("data")
                 if raw:
-                    pcm_bytes = self._extract_pcm(raw)
-                    if pcm_bytes:
-                        wav_bytes = self._pcm_to_wav(pcm_bytes, sample_rate=24000)
+                    raw_bytes = self._extract_pcm(raw)
+                    if raw_bytes:
+                        # gemini-3.8-* devuelve WAV con header: passthrough para
+                        # no pisar su sample rate. 2.5 preview devolvía PCM crudo.
+                        if self._is_wav(raw_bytes):
+                            wav_bytes = raw_bytes
+                        else:
+                            wav_bytes = self._pcm_to_wav(raw_bytes, sample_rate=24000)
                         mp3_bytes = self._wav_to_mp3(wav_bytes)
                         logger.info(
                             f"🎙️ Gemini TTS key_{idx:02d}: {len(mp3_bytes)} bytes | "
@@ -213,6 +236,11 @@ class GeminiTTSRotator:
             logger.warning(f"Gemini TTS error en key_{idx:02d}: {e}")
             self.usage[key]["requests"] = DAILY_LIMIT_REQUESTS
             raise
+
+    @staticmethod
+    def _is_wav(data: bytes) -> bool:
+        """¿El payload ya es un contenedor WAV completo?"""
+        return is_wav_payload(data)
 
     def _extract_pcm(self, raw) -> Optional[bytes]:
         """Convierte raw (str base64 o bytes) a PCM bytes."""

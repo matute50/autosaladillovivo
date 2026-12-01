@@ -529,14 +529,14 @@ class SlideGeneratorAgent:
     """
     Agente de generación de slides interactivos con voz rioplatense para Saladillo Vivo.
     """
-    def __init__(self, supabase_url: Optional[str] = None, supabase_key: Optional[str] = None, storage_path: str = "data/slides", voice: str = "gemini-2.5-flash-tts"):
+    def __init__(self, supabase_url: Optional[str] = None, supabase_key: Optional[str] = None, storage_path: str = "data/slides", voice: str = "gemini-3.8-flash-tts"):
         env_url, env_key = load_env_credentials()
         self.supabase_url = (supabase_url or env_url or "https://otwvfihzaznyjvjtkvvd.supabase.co").rstrip('/')
         self.supabase_key = supabase_key or env_key or ""
         self.storage_path = Path(storage_path)
         self.storage_path.mkdir(parents=True, exist_ok=True)
         self.bucket_name = "slides"
-        self.voice = voice  # Gemini 2.5 Flash TTS (voz rioplatense bonaerense con SOUL.md)
+        self.voice = voice  # etiqueta del modelo TTS (gemini-3.8-flash-tts); la voz rioplatense la fijan SOUL.md y el rotador
         self.logger = logger
 
         # Cliente Supabase SDK oficial

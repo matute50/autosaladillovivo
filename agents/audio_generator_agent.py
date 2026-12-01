@@ -64,7 +64,12 @@ except ImportError:
 from .storage_agent import StorageAgent, load_env_credentials
 from .ai_rewriter_agent import load_env_variables
 from .constants import INSTITUTIONAL_CLOSING_PHRASES
-from utils.gemini_tts_rotator import gemini_rotator, GEMINI_VOICE
+from utils.gemini_tts_rotator import (
+    gemini_rotator,
+    GEMINI_VOICE,
+    GEMINI_TTS_MODEL_DEFAULT,
+    is_wav_payload,
+)
 from utils.ssml_builder import build_ssml, apply_rioplatense_phonetics, STYLE_TAG
 try:
     from utils.tts_phonetic_adapter import adapt_text_for_tts
@@ -106,7 +111,7 @@ class AudioGeneratorAgent:
         self.tts_voice_id = self.env.get('TTS_VOICE_ID')
         self.tts_api_url = self.env.get('TTS_API_URL', 'https://api.elevenlabs.io/v1/text-to-speech')
 
-        # Motor oficial: Gemini 2.5 Flash TTS (gemini-2.5-flash-preview-tts)
+        # Motor oficial: Gemini TTS (modelo de GEMINI_TTS_MODEL_DEFAULT / env GEMINI_TTS_MODEL)
         # Respaldo secundario: ciclo alternado de voces Edge TTS ante caídas de red
         self._voice_cycle = itertools.cycle(["es-AR-TomasNeural", "es-AR-ElenaNeural"])
 
@@ -226,7 +231,7 @@ class AudioGeneratorAgent:
             logger.info(f"Gemini TTS: generando audio con voz '{self.voice}' (reescritura fonética aplicada)")
 
             response = client.models.generate_content(
-                model="gemini-2.5-flash-preview-tts",
+                model=GEMINI_TTS_MODEL_DEFAULT,
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     response_modalities=["AUDIO"],
@@ -254,9 +259,13 @@ class AudioGeneratorAgent:
                             base64.b64decode(pcm_b64, validate=True)
                             # Es base64 válido
                         except Exception:
-                            # No es base64, es PCM crudo directo
-                            logger.info("Gemini TTS: recibido PCM crudo directo, envolviendo...")
-                            wav_bytes = self._pcm_to_wav(raw, sample_rate=24000)
+                            # No es base64: puede ser WAV con header (3.8) o PCM crudo (2.5)
+                            if is_wav_payload(raw):
+                                logger.info("Gemini TTS: recibido WAV con header, passthrough...")
+                                wav_bytes = raw
+                            else:
+                                logger.info("Gemini TTS: recibido PCM crudo directo, envolviendo...")
+                                wav_bytes = self._pcm_to_wav(raw, sample_rate=24000)
                             mp3_bytes = self._wav_to_mp3(wav_bytes)
                             logger.info(f"Gemini TTS: audio generado exitosamente ({len(mp3_bytes)} bytes MP3)")
                             return mp3_bytes
@@ -270,8 +279,11 @@ class AudioGeneratorAgent:
                         pcm_b64 += '=' * (4 - missing_padding)
                     pcm_bytes = base64.b64decode(pcm_b64)
 
-                    # Convertir PCM 24kHz mono 16-bit a WAV y luego a MP3 con ffmpeg
-                    wav_bytes = self._pcm_to_wav(pcm_bytes, sample_rate=24000)
+                    # WAV con header (3.8) pasa intacto; PCM crudo (2.5) se envuelve a 24kHz
+                    if is_wav_payload(pcm_bytes):
+                        wav_bytes = pcm_bytes
+                    else:
+                        wav_bytes = self._pcm_to_wav(pcm_bytes, sample_rate=24000)
                     mp3_bytes = self._wav_to_mp3(wav_bytes)
 
                     logger.info(f"Gemini TTS: audio generado exitosamente ({len(mp3_bytes)} bytes MP3)")
