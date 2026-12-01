@@ -81,6 +81,18 @@ def _decode_inline(raw) -> Optional[bytes]:
     return None
 
 
+def _parse_retry_in(text: str) -> float:
+    """Extrae el 'retry in Xh Ym' que Google trae en el 429 de quota; fallback 12h."""
+    t = text or ""
+    m = re.search(r"retry in\s+(\d+)\s*h\s*(\d+)?\s*m?", t, re.I)
+    if m:
+        return int(m.group(1)) * 3600 + int(m.group(2) or 0) * 60
+    m = re.search(r"retry in\s+(\d+)\s*m\s*(\d+)?\s*s?", t, re.I)
+    if m:
+        return int(m.group(1)) * 60 + int(m.group(2) or 0)
+    return 12 * 3600
+
+
 def _http_code(text: str) -> Optional[int]:
     m = re.search(r"\b(4\d{2}|5\d{2})\b", text or "")
     return int(m.group(1)) if m else None
@@ -98,6 +110,13 @@ class GeminiTTSRotator:
         self.cast = cast or get_voice_cast()
         self._sdk_ok = False
         self._load_keys(env_keys)
+        # Cuota diaria persistida entre ciclos de cron (data/gemini_quota_state.json):
+        # una key agotada (429) queda fuera hasta que Google la libere, así cada
+        # ciclo no vuelve a golpearla ni quema minutos del timeout del pipeline.
+        self._quota_file = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "data", "gemini_quota_state.json")
+        self._load_quota_state()
 
     # ---------------------------------------------------------------- config
     @staticmethod
@@ -117,6 +136,15 @@ class GeminiTTSRotator:
     @staticmethod
     def timeout_ms() -> int:
         return int(os.getenv("GEMINI_TTS_TIMEOUT_MS", "180000"))
+
+    @staticmethod
+    def call_timeout_s() -> float:
+        """Wall-clock duro por síntesis (acota hops de automatic_continuation del SDK).
+        Una key lenta o colgada no puede pasar de este tiempo; el rotador rota."""
+        try:
+            return float(os.getenv("GEMINI_TTS_CALL_TIMEOUT_S", "90"))
+        except ValueError:
+            return 90.0
 
     @staticmethod
     def strict() -> bool:
@@ -225,27 +253,79 @@ class GeminiTTSRotator:
                 http_options=gtypes.HttpOptions(
                     api_version=self.api_version(),
                     timeout=self.timeout_ms(),
+                    # attempts=1 = CERO reintentos internos del SDK. Con attempts
+                    # default, un 429 (free tier: 10 req/día por key en 3.8 TTS)
+                    # era reintentado internamente con backoff durante horas,
+                    # cuelga el ciclo completo y nunca llegaba al fallback.
+                    # El rotador es quien exhausta la key y rota a la siguiente.
+                    retry_options=gtypes.HttpRetryOptions(attempts=1),
                 ),
             )
         return self.clients[key]
 
+    # ------------------------------------------------------------- cuota state
+    def _load_quota_state(self) -> None:
+        """Reaplica el uso/exhaustamiento guardado por ciclos anteriores."""
+        import json
+        try:
+            with open(self._quota_file, encoding="utf-8") as f:
+                state = json.load(f)
+            for slot_str, info in (state.get("slots") or {}).items():
+                try:
+                    slot = int(slot_str)
+                except (TypeError, ValueError):
+                    continue
+                if slot in self.slots:
+                    key = self.keys[self.slots.index(slot)]
+                    self.usage[key] = {
+                        "requests": int(info.get("requests", 0) or 0),
+                        "day": info.get("day", time.strftime("%Y-%m-%d")),
+                        "exhausted_until": float(info.get("exhausted_until", 0) or 0),
+                    }
+        except Exception:
+            pass  # sin estado: arrancamos con usage limpio (comportamiento previo)
+
+    def _save_quota_state(self) -> None:
+        import json
+        try:
+            slots = {}
+            for idx, key in enumerate(self.keys):
+                u = self.usage.get(key, {})
+                slots[str(self.slots[idx])] = {
+                    "requests": u.get("requests", 0),
+                    "day": u.get("day", ""),
+                    "exhausted_until": u.get("exhausted_until", 0),
+                }
+            os.makedirs(os.path.dirname(self._quota_file), exist_ok=True)
+            tmp = self._quota_file + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"slots": slots,
+                           "updated": time.strftime("%Y-%m-%dT%H:%M:%S")}, f, indent=2)
+            os.replace(tmp, self._quota_file)
+        except Exception as e:
+            logger.warning(f"Gemini TTS: no se pudo persistir cuota: {e}")
+
     def _reset_day_if_needed(self, key: str) -> None:
         today = time.strftime("%Y-%m-%d")
         if self.usage[key]["day"] != today:
-            self.usage[key] = {"requests": 0, "day": today}
+            self.usage[key] = {"requests": 0, "day": today, "exhausted_until": 0.0}
 
-    def _exhaust(self, idx: int, motivo: str) -> None:
+    def _exhaust(self, idx: int, motivo: str, hasta: Optional[float] = None) -> None:
         key = self.keys[idx]
         self.usage[key]["requests"] = self.daily_limit()
+        self.usage[key]["exhausted_until"] = hasta if hasta is not None else time.time() + 12 * 3600
+        self._save_quota_state()
         logger.warning(f"Gemini TTS key_{self.slots[idx]:02d}: {motivo}")
 
     def _next_candidate(self) -> Optional[Tuple[int, str]]:
-        """Round-robin saltando keys sin cuota disponible."""
+        """Round-robin saltando keys sin cuota disponible o exhaustadas por 429."""
         for _ in range(len(self.keys)):
             idx = self.current_index
             self.current_index = (self.current_index + 1) % len(self.keys)
             key = self.keys[idx]
             self._reset_day_if_needed(key)
+            if time.time() < self.usage[key].get("exhausted_until", 0.0):
+                continue
             if self.usage[key]["requests"] < self.daily_limit():
                 return idx, key
         return None
@@ -353,14 +433,25 @@ class GeminiTTSRotator:
         body = self._interactions_body(model, parts, voice_id)
 
         try:
-            interaction = self._client_for(idx).interactions.create(**body)
+            # timeout numérico (s) acota TODA la llamada, incluidos los hops de
+            # automatic_continuation del SDK: una key lenta/colgada no puede
+            # pasar de este wall-clock y el rotador continúa con la siguiente.
+            interaction = self._client_for(idx).interactions.create(
+                **body, timeout=self.call_timeout_s()
+            )
         except Exception as e:
             msg = getattr(e, "message", None) or str(e)
             code = getattr(e, "code", None) or _http_code(msg)
             up = (msg or "").upper()
 
             if code == 429 or "RESOURCE_EXHAUSTED" in up or "RATE" in up:
-                self._exhaust(idx, "cupo diario agotado (429)")
+                espera = _parse_retry_in(msg)
+                self._exhaust(
+                    idx,
+                    f"cuota diaria agotada (429; Google sugiere retry en "
+                    f"{int(espera // 3600)}h{int((espera % 3600) // 60)}m)",
+                    hasta=time.time() + espera,
+                )
                 return None
             if code in (404, 400) and "VOICE" in up:
                 logger.warning(f"Gemini TTS key_{slot:02d}: voice {voice_id} no válido en este proyecto")
@@ -380,6 +471,7 @@ class GeminiTTSRotator:
             return None
 
         self.usage[key]["requests"] += 1
+        self._save_quota_state()
         blocks = _audio_blocks(interaction)
         if not blocks:
             logger.error(f"Gemini TTS key_{slot:02d}: la respuesta no trajo audio")

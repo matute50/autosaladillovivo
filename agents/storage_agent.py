@@ -345,7 +345,7 @@ class StorageAgent:
             resp = requests.get(
                 self.base_rest_url,
                 params={
-                    'select': 'id,title,text,description,image_url,slug,status,created_at',
+                    'select': 'id,title,text,description,image_url,images_urls,slug,status,created_at',
                     'status': 'eq.draft',
                     'is_published': 'eq.false',
                     'order': 'created_at.desc',

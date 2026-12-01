@@ -302,16 +302,24 @@ class OrchestratorAgent:
                             logger.warning(f"  [QA-Paso2] No se pudo reparar article={art.get('id')} problema de imagen: {[i['message'] for i in qa_res.issues if i['field']=='image_url']}")
 
         if not articles_to_process:
-            save_article_state(DATA_DIR, article_state, processed_articles=processed_for_state, duplicate_articles=duplicate_articles)
-            write_cycle_report(build_cycle_report(
-                start_time,
-                execution_id=self.execution_count + 1,
-                scraped_count=len(scraped_articles),
-            ))
-            logger.info("ℹ️ Ciclo vacío: ningún artículo nuevo para procesar.")
-            self.execution_count += 1
-            self.last_execution = datetime.now()
-            return True
+            # Sin notas nuevas aceptadas PUEDE quedar borrador de ciclos previos que
+            # nunca llegó a PASO 4/5/6 (ej.: ciclo colgado por quota del TTS). Si no
+            # se los reencola acá, el draft queda huérfano para siempre.
+            pending_db = self.storage_agent.find_pending_ai_articles(limit=5)
+            if pending_db:
+                logger.info(f"🔁 [PASO 2] Sin notas nuevas aceptadas: recuperando {len(pending_db)} borrador(es) pendiente(s) de ciclos previos.")
+                articles_to_process = pending_db
+            else:
+                save_article_state(DATA_DIR, article_state, processed_articles=processed_for_state, duplicate_articles=duplicate_articles)
+                write_cycle_report(build_cycle_report(
+                    start_time,
+                    execution_id=self.execution_count + 1,
+                    scraped_count=len(scraped_articles),
+                ))
+                logger.info("ℹ️ Ciclo vacío: ningún artículo nuevo para procesar.")
+                self.execution_count += 1
+                self.last_execution = datetime.now()
+                return True
 
         # ----------------------------------------------------------------------
         # PASO 3: MODIFICAR TÍTULO Y TEXTO CON IA
