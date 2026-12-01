@@ -879,27 +879,6 @@ const VideoSection: React.FC = () => {
                       } catch (err) {}
                     }}
                   />
-                  {/* Botón flotante para asegurar audio si el navegador bloqueó el autoplay con sonido */}
-                  <div className="absolute bottom-6 right-6 z-[999] pointer-events-auto">
-                    <button
-                      onClick={() => {
-                        const v = document.querySelector('video[src*="noticias.mp4"]') as HTMLVideoElement | null;
-                        if (v) {
-                          v.muted = false;
-                          v.volume = 1;
-                          // Detener reintentos automáticos si el usuario actuó
-                          const ref = (document.querySelector('[data-news-intro]') as any)?.current;
-                          if (ref?.newsIntroRetryIntervalRef) {
-                            clearInterval(ref.newsIntroRetryIntervalRef);
-                          }
-                          v.play().catch(() => {});
-                        }
-                      }}
-                      className="flex items-center gap-2 bg-red-600/90 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold text-sm shadow-lg backdrop-blur-md transition-all animate-bounce"
-                    >
-                      <span>🔊 Activar audio</span>
-                    </button>
-                  </div>
                 </motion.div>
               )}
 
