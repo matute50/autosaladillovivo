@@ -733,6 +733,15 @@ class SlideGeneratorAgent:
             return None
 
         clean_text = text.replace('\n', ' ').strip()
+        # Gate editorial: deduplicado, placeholders y espaciado post-puntuación.
+        # Los warnings no bloquean; solo se registran para auditoría posterior.
+        try:
+            from utils.text_qa import check_locution_text
+            clean_text, qa_warnings = check_locution_text(clean_text)
+            if qa_warnings:
+                self.logger.warning(f"text_qa slide article_id={article_id}: {qa_warnings}")
+        except Exception:
+            pass
         if len(clean_text) > 4000:
             clean_text = clean_text[:4000].rsplit('.', 1)[0] + "."
 
