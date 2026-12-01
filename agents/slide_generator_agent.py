@@ -54,6 +54,39 @@ try:
 except ImportError:
     HAS_CV2 = False
 
+# --- Ken Burns seguro: rostros/textos nunca recortados (ver ken_burns_safe.py) ---
+from .ken_burns_safe import build_pan_zoom_config, pad_box as kb_pad_box
+
+FACE_CONFIDENCE_MIN = 0.6  # falsos positivos por debajo de esto se descartan
+FACE_MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "..", "assets", "models", "blaze_face_short_range.tflite")
+_FACE_DETECTOR = None      # None=no intentado | False=no disponible | objeto=listo
+
+
+def _get_face_detector():
+    """Singleton del MediaPipe FaceDetector (BlazeFace short range, tflite, CPU liviano)."""
+    global _FACE_DETECTOR
+    if _FACE_DETECTOR is not None:
+        return _FACE_DETECTOR if _FACE_DETECTOR is not False else None
+    try:
+        if not os.path.exists(FACE_MODEL_PATH):
+            logging.warning("Modelo facial no encontrado: %s", FACE_MODEL_PATH)
+            _FACE_DETECTOR = False
+            return None
+        import mediapipe as mp
+        from mediapipe.tasks import python as mp_python
+        from mediapipe.tasks.python import vision as mp_vision
+        options = mp_vision.FaceDetectorOptions(
+            base_options=mp_python.BaseOptions(model_asset_path=FACE_MODEL_PATH),
+            running_mode=mp_vision.RunningMode.IMAGE,
+            min_detection_confidence=FACE_CONFIDENCE_MIN,
+        )
+        _FACE_DETECTOR = mp_vision.FaceDetector.create_from_options(options)
+    except Exception as exc:
+        logging.warning("MediaPipe no disponible (%s); fallback cascadas Haar.", exc)
+        _FACE_DETECTOR = False
+    return _FACE_DETECTOR if _FACE_DETECTOR is not False else None
+
 try:
     import numpy as np
     HAS_NUMPY = True
@@ -262,6 +295,101 @@ class SlideGeneratorAgent:
             return round(cx, 1), round(cy, 1), True
 
         return 50.0, 38.0, False
+
+    def extract_protected_boxes(self, image_bytes: bytes) -> tuple:
+        """
+        Cajas protegidas en píxeles originales (Regla 1 + Regla 2):
+        - Rostros MediaPipe (conf ≥ 0.6) expandidos con padding 12% arriba / 8% laterales.
+        - Franjas de texto/carteles de alto contraste con padding leve.
+        Devuelve (protected_boxes, faces). Liviano en CPU.
+        """
+        protected: List[Dict] = []
+        faces: List[Dict] = []
+        if not HAS_CV2 or not image_bytes:
+            return protected, faces
+        try:
+            np_arr = np.frombuffer(image_bytes, np.uint8)
+            img = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+            if img is None:
+                return protected, faces
+            h_img, w_img = img.shape[:2]
+
+            # --- Rostros: MediaPipe con score; fallback Haar si no está disponible ---
+            detector = _get_face_detector()
+            if detector is not None:
+                import mediapipe as mp
+                rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+                mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+                for det in detector.detect(mp_img).detections:
+                    conf = float(det.categories[0].score) if det.categories else 0.0
+                    if conf < FACE_CONFIDENCE_MIN:
+                        continue
+                    bb = det.bounding_box
+                    faces.append({"x": float(bb.origin_x), "y": float(bb.origin_y),
+                                  "w": float(bb.width), "h": float(bb.height),
+                                  "confidence": round(conf, 3)})
+            if not faces:
+                gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+                cascades = [
+                    cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml'),
+                    cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_alt2.xml'),
+                ]
+                for cascade in cascades:
+                    for (x, y, w, h) in cascade.detectMultiScale(gray, 1.15, 4):
+                        faces.append({"x": float(x), "y": float(y), "w": float(w), "h": float(h),
+                                      "confidence": 0.6})
+                    if faces:
+                        break
+
+            # --- Texto/carteles: franjas morfológicas de alto contraste ---
+            text_boxes: List[Dict] = []
+            if w_img >= 500 and h_img >= 300:
+                gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+                gray_blur = cv2.GaussianBlur(gray, (3, 3), 0)
+                gradient = cv2.morphologyEx(gray_blur, cv2.MORPH_GRADIENT,
+                                            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17)))
+                _, bw = cv2.threshold(gradient, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+                close = cv2.morphologyEx(bw, cv2.MORPH_CLOSE,
+                                         cv2.getStructuringElement(cv2.MORPH_RECT, (25, 7)))
+                contours, _ = cv2.findContours(close, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                total_area = float(w_img * h_img)
+                for cnt in contours:
+                    x, y, w, h = cv2.boundingRect(cnt)
+                    if w > 90 and h > 22 and w > 2.6 * h:  # franjas anchas tipo cartel/banner/zócalo
+                        area_pct = (w * h) / total_area * 100.0
+                        if 0.4 < area_pct < 28:
+                            text_boxes.append({"x": float(x), "y": float(y), "w": float(w), "h": float(h)})
+
+            # Dedupe: texto que solapa ≥70% con un rostro no se protege como texto
+            def _overlap_big(a, b):
+                ix = max(0.0, min(a["x"] + a["w"], b["x"] + b["w"]) - max(a["x"], b["x"]))
+                iy = max(0.0, min(a["y"] + a["h"], b["y"] + b["h"]) - max(a["y"], b["y"]))
+                amin = min(a["w"] * a["h"], b["w"] * b["h"])
+                return amin > 0 and (ix * iy) / amin > 0.7
+
+            text_boxes = [t for t in text_boxes if not any(_overlap_big(t, f) for f in faces)]
+
+            # Padding de seguridad (Regla 1: 12% arriba cabezas / 8% laterales)
+            for f in faces:
+                box = kb_pad_box(f["x"], f["y"], f["w"], f["h"],
+                                 top_pct=0.12, side_pct=0.08, bottom_pct=0.04)
+                box.update({"type": "face", "confidence": f.get("confidence")})
+                protected.append(box)
+            for t in text_boxes:
+                box = kb_pad_box(t["x"], t["y"], t["w"], t["h"],
+                                 top_pct=0.06, side_pct=0.04, bottom_pct=0.06)
+                box.update({"type": "text"})
+                protected.append(box)
+
+            # Clamp al bitmap: una caja protegida no puede exceder la imagen
+            for b in protected:
+                b["x"] = max(0.0, b["x"])
+                b["y"] = max(0.0, b["y"])
+                b["w"] = min(b["w"], float(w_img) - b["x"])
+                b["h"] = min(b["h"], float(h_img) - b["y"])
+        except Exception as e:
+            self.logger.warning(f"extract_protected_boxes falló: {e}")
+        return protected, faces
 
     def detect_attention_center(self, image_bytes: bytes, image_url: str = ""):
         """
@@ -683,7 +811,8 @@ class SlideGeneratorAgent:
             self.logger.error(f"Error fatal subiendo audio a Supabase Storage: {e}")
         return None
 
-    def process_images_for_slide(self, article_id: Union[int, str], image_urls: List[str]) -> List[Dict]:
+    def process_images_for_slide(self, article_id: Union[int, str], image_urls: List[str],
+                                 audio_duration: Optional[float] = None) -> List[Dict]:
         """
         Procesa, analiza y optimiza imágenes para el slide garantizando MÁXIMA RESOLUCIÓN FULL HD:
         1. Desescala URLs de WordPress a la versión original limpia sin sufijos de recorte (-80x80, etc.).
@@ -756,6 +885,50 @@ class SlideGeneratorAgent:
                         # 1. Determinar centro de atención, encuadre y tipo con IA / visión por computadora
                         focal_x, focal_y, is_banner, method = self.detect_attention_center(raw_bytes, downloaded_url)
 
+                        # 1b. Safe-Zone Solver (Reglas 1/2/3/4): cajas protegidas + scale_end seguro.
+                        #     Con rostros detectados el foco REESCRIBE al punto exacto de Regla 1 y
+                        #     la animación queda forzada a zoom_in sin recortar nunca ningún rostro.
+                        protected_boxes, face_boxes = self.extract_protected_boxes(raw_bytes)
+                        img_w, img_h = 0, 0
+                        try:
+                            with Image.open(io.BytesIO(raw_bytes)) as _probe:
+                                img_w, img_h = _probe.size
+                        except Exception:
+                            pass
+                        if face_boxes and img_w > 0 and img_h > 0:
+                            fb_x0 = min(fb["x"] for fb in face_boxes)
+                            fb_y0 = min(fb["y"] for fb in face_boxes)
+                            fb_x1 = max(fb["x"] + fb["w"] for fb in face_boxes)
+                            fb_y1 = max(fb["y"] + fb["h"] for fb in face_boxes)
+                            if len(face_boxes) == 1:
+                                _fb = face_boxes[0]
+                                _fx = (_fb["x"] + _fb["w"] / 2.0) / img_w * 100.0
+                                _fy = (_fb["y"] + 0.38 * _fb["h"]) / img_h * 100.0  # zona ojos/frente
+                            else:
+                                _fx = (fb_x0 + fb_x1) / 2.0 / img_w * 100.0  # centro geométrico del conjunto
+                                _fy = (fb_y0 + fb_y1) / 2.0 / img_h * 100.0
+                            focal_x = round(max(2.0, min(_fx, 98.0)), 1)
+                            focal_y = round(max(2.0, min(_fy, 98.0)), 1)
+                            method = "rostros_regla1_zoom_in_forzado"
+                        segment_n = len([u for u in image_urls if u and isinstance(u, str)])
+                        seg_div = (segment_n + 1) if segment_n > 1 else 1
+                        duration_ms = int((audio_duration * 1000) / seg_div) if audio_duration else None
+                        pan_zoom_cfg = build_pan_zoom_config(
+                            img_w or 1280, img_h or 720, protected_boxes,
+                            is_banner=is_banner, focus_hint=(focal_x, focal_y),
+                            duration_ms=duration_ms,
+                        )
+                        if pan_zoom_cfg.get("mode") in ("zoom_in", "banner_pulse"):
+                            # el solver puede ajustar el foco para garantizar contención total
+                            focal_x, focal_y = pan_zoom_cfg["focus_x"], pan_zoom_cfg["focus_y"]
+                        enable_kb = pan_zoom_cfg.get("mode") != "static"
+                        self.logger.info(
+                            f"Ken Burns seguro [{method}]: mode={pan_zoom_cfg['mode']} "
+                            f"scale_end={pan_zoom_cfg['scale_end']} foco=({pan_zoom_cfg['focus_x']}%, "
+                            f"{pan_zoom_cfg['focus_y']}%) cajas={len(protected_boxes)} "
+                            f"max_safe={pan_zoom_cfg['max_safe_scale']}"
+                        )
+
                         # 2. Mejorar brillo, contraste e intensidad en resolución Full HD
                         enhanced_bytes = self.enhance_image_ai(raw_bytes)
 
@@ -771,7 +944,8 @@ class SlideGeneratorAgent:
                             "focal_y": focal_y,
                             "is_banner": is_banner,
                             "method": method,
-                            "enable_ken_burns": enable_kb
+                            "enable_ken_burns": enable_kb,
+                            "pan_zoom": pan_zoom_cfg
                         })
                         continue
 
@@ -787,7 +961,10 @@ class SlideGeneratorAgent:
                 "focal_y": 48.0,
                 "is_banner": is_fallback_banner,
                 "method": "fallback",
-                "enable_ken_burns": True
+                "enable_ken_burns": True,
+                "pan_zoom": build_pan_zoom_config(1280, 720, [], is_banner=is_fallback_banner,
+                                                  focus_hint=(50.0, 48.0),
+                                                  duration_ms=int(audio_duration * 1000) if audio_duration else None)
             })
 
         return processed_images if processed_images else [{"url": "/default-og-image.png", "focal_x": 50.0, "focal_y": 45.0, "is_banner": False, "method": "default", "enable_ken_burns": True}]
@@ -1079,30 +1256,32 @@ class SlideGeneratorAgent:
         }
 
         @-webkit-keyframes kenBurnsBanner {
-            0% { -webkit-transform: scale(1.0); transform: scale(1.0); }
-            50% { -webkit-transform: scale(1.06); transform: scale(1.06); }
-            100% { -webkit-transform: scale(1.0); transform: scale(1.0); }
+            0% { -webkit-transform: scale(var(--kb-scale-start, 1.0)); transform: scale(var(--kb-scale-start, 1.0)); }
+            50% { -webkit-transform: scale(var(--kb-scale-end, 1.06)); transform: scale(var(--kb-scale-end, 1.06)); }
+            100% { -webkit-transform: scale(var(--kb-scale-start, 1.0)); transform: scale(var(--kb-scale-start, 1.0)); }
         }
         @keyframes kenBurnsBanner {
-            0% { -webkit-transform: scale(1.0); transform: scale(1.0); }
-            50% { -webkit-transform: scale(1.06); transform: scale(1.06); }
-            100% { -webkit-transform: scale(1.0); transform: scale(1.0); }
+            0% { -webkit-transform: scale(var(--kb-scale-start, 1.0)); transform: scale(var(--kb-scale-start, 1.0)); }
+            50% { -webkit-transform: scale(var(--kb-scale-end, 1.06)); transform: scale(var(--kb-scale-end, 1.06)); }
+            100% { -webkit-transform: scale(var(--kb-scale-start, 1.0)); transform: scale(var(--kb-scale-start, 1.0)); }
         }
 
+        /* Ken Burns unidireccional con escala máxima SAFE (Safe-Zone Solver):
+           --kb-scale-end nunca supera la escala que mantiene rostros/textos 100% dentro. */
         @-webkit-keyframes kenBurnsZoomIn {
             0% { -webkit-transform: scale(1.0); transform: scale(1.0); }
-            100% { -webkit-transform: scale(1.22); transform: scale(1.22); }
+            100% { -webkit-transform: scale(var(--kb-scale-end, 1.18)); transform: scale(var(--kb-scale-end, 1.18)); }
         }
         @keyframes kenBurnsZoomIn {
             0% { -webkit-transform: scale(1.0); transform: scale(1.0); }
-            100% { -webkit-transform: scale(1.22); transform: scale(1.22); }
+            100% { -webkit-transform: scale(var(--kb-scale-end, 1.18)); transform: scale(var(--kb-scale-end, 1.18)); }
         }
         @-webkit-keyframes kenBurnsZoomOut {
-            0% { -webkit-transform: scale(1.22); transform: scale(1.22); }
+            0% { -webkit-transform: scale(var(--kb-scale-end, 1.18)); transform: scale(var(--kb-scale-end, 1.18)); }
             100% { -webkit-transform: scale(1.0); transform: scale(1.0); }
         }
         @keyframes kenBurnsZoomOut {
-            0% { -webkit-transform: scale(1.22); transform: scale(1.22); }
+            0% { -webkit-transform: scale(var(--kb-scale-end, 1.18)); transform: scale(var(--kb-scale-end, 1.18)); }
             100% { -webkit-transform: scale(1.0); transform: scale(1.0); }
         }
 
@@ -1110,14 +1289,14 @@ class SlideGeneratorAgent:
            se recalculan en JS según la duración real del audio (applySinglePhotoKenBurns). */
         @-webkit-keyframes kenBurnsSinglePhoto {
             0% { -webkit-transform: scale(1.0); transform: scale(1.0); }
-            40% { -webkit-transform: scale(1.22); transform: scale(1.22); }
-            55% { -webkit-transform: scale(1.22); transform: scale(1.22); }
+            40% { -webkit-transform: scale(var(--kb-scale-end, 1.18)); transform: scale(var(--kb-scale-end, 1.18)); }
+            55% { -webkit-transform: scale(var(--kb-scale-end, 1.18)); transform: scale(var(--kb-scale-end, 1.18)); }
             100% { -webkit-transform: scale(1.0); transform: scale(1.0); }
         }
         @keyframes kenBurnsSinglePhoto {
             0% { -webkit-transform: scale(1.0); transform: scale(1.0); }
-            40% { -webkit-transform: scale(1.22); transform: scale(1.22); }
-            55% { -webkit-transform: scale(1.22); transform: scale(1.22); }
+            40% { -webkit-transform: scale(var(--kb-scale-end, 1.18)); transform: scale(var(--kb-scale-end, 1.18)); }
+            55% { -webkit-transform: scale(var(--kb-scale-end, 1.18)); transform: scale(var(--kb-scale-end, 1.18)); }
             100% { -webkit-transform: scale(1.0); transform: scale(1.0); }
         }
 
@@ -1233,7 +1412,7 @@ class SlideGeneratorAgent:
         <div class="photo-slide {% if loop.first %}active{% endif %} {% if img.is_banner %}is-banner{% endif %}">
             <div class="photo-backdrop" style="background-image: url('{{ img.url if img.url is defined else img }}');"></div>
             <img src="{{ img.url if img.url is defined else img }}" alt="" class="photo-main"
-                 style="transform-origin: {{ img.focal_x if img.focal_x is defined else 50 }}% {{ img.focal_y if img.focal_y is defined else 45 }}%; object-position: {{ img.focal_x if img.focal_x is defined else 50 }}% {{ img.focal_y if img.focal_y is defined else 45 }}%;"
+                 style="transform-origin: {{ img.pan_zoom.focus_x if img.pan_zoom is defined and img.pan_zoom.focus_x is defined else (img.focal_x if img.focal_x is defined else 50) }}% {{ img.pan_zoom.focus_y if img.pan_zoom is defined and img.pan_zoom.focus_y is defined else (img.focal_y if img.focal_y is defined else 45) }}%; object-position: {{ img.pan_zoom.focus_x if img.pan_zoom is defined and img.pan_zoom.focus_x is defined else (img.focal_x if img.focal_x is defined else 50) }}% {{ img.pan_zoom.focus_y if img.pan_zoom is defined and img.pan_zoom.focus_y is defined else (img.focal_y if img.focal_y is defined else 45) }}%;{% if img.pan_zoom is defined %} --kb-scale-end: {{ img.pan_zoom.scale_end }}; --kb-scale-start: {{ img.pan_zoom.scale_start }}; --kb-easing: {{ img.pan_zoom.easing }}; --kb-mode: {{ img.pan_zoom.mode }};{% endif %}"
                  onerror="this.src='/default-og-image.png'">
         </div>
         {% endfor %}
@@ -1426,13 +1605,29 @@ class SlideGeneratorAgent:
                         applySinglePhotoKenBurns(mainImg);
                         return;
                     }
-                    var kbName = (idx % 2 === 0) ? 'kenBurnsZoomIn' : 'kenBurnsZoomOut';
+                    var csPhoto = getComputedStyle(mainImg);
+                    var kbMode = (csPhoto.getPropertyValue('--kb-mode') || '').trim();
+                    var kbEasing = (csPhoto.getPropertyValue('--kb-easing') || 'cubic-bezier(0.25, 0.1, 0.25, 1.0)').trim();
+                    if (kbMode === 'static') {
+                        // Regla 4 / protección imposible: imagen completamente fija
+                        mainImg.style.animation = 'none';
+                        mainImg.style.webkitAnimation = 'none';
+                        return;
+                    }
+                    // Regla 1: con rostros el solver fija mode=zoom_in (nunca zoom_out).
+                    // Sin cajas protegidas se conserva la alternancia estética par/impar.
+                    var kbName;
+                    if (kbMode === 'zoom_in' || kbMode === 'banner_pulse') {
+                        kbName = 'kenBurnsZoomIn';
+                    } else {
+                        kbName = (idx % 2 === 0) ? 'kenBurnsZoomIn' : 'kenBurnsZoomOut';
+                    }
                     var kbDur = (photoDurMs / 1000) + 's';
                     mainImg.style.animation = 'none';
                     mainImg.style.webkitAnimation = 'none';
                     void mainImg.offsetHeight; // forzar reflow para reiniciar la animación
-                    mainImg.style.animation = kbName + ' ' + kbDur + ' ease-out forwards';
-                    mainImg.style.webkitAnimation = kbName + ' ' + kbDur + ' ease-out forwards';
+                    mainImg.style.animation = kbName + ' ' + kbDur + ' ' + kbEasing + ' forwards';
+                    mainImg.style.webkitAnimation = kbName + ' ' + kbDur + ' ' + kbEasing + ' forwards';
                 }
             }
 
@@ -1441,6 +1636,18 @@ class SlideGeneratorAgent:
             // se recalculan según la duración real (photoDurMs) para que la pausa dure SIEMPRE
             // 2000ms y el zoom in/out se repartan el tiempo restante a partes iguales.
             function applySinglePhotoKenBurns(mainImg) {
+                // --kb-mode/--kb-scale-end vienen del Safe-Zone Solver (pan_zoom_config).
+                // static = imagen fija (baja resolución o protección imposible).
+                var csImg = getComputedStyle(mainImg);
+                var kbMode = (csImg.getPropertyValue('--kb-mode') || 'zoom_in').trim();
+                if (kbMode === 'static') {
+                    mainImg.style.animation = 'none';
+                    mainImg.style.webkitAnimation = 'none';
+                    return;
+                }
+                var sEnd = parseFloat(csImg.getPropertyValue('--kb-scale-end'));
+                if (!sEnd || sEnd <= 1.0) sEnd = 1.18;
+                var kbEasing = (csImg.getPropertyValue('--kb-easing') || 'cubic-bezier(0.25, 0.1, 0.25, 1.0)').trim();
                 var totalMs = Math.max(photoDurMs, 3000); // piso para no romper con audios cortos
                 var pauseMs = 2000;
                 var moveMs = (totalMs - pauseMs) / 2;
@@ -1455,21 +1662,21 @@ class SlideGeneratorAgent:
                 }
                 st.textContent = '@-webkit-keyframes kenBurnsSinglePhoto {'
                     + '0%{-webkit-transform:scale(1.0);transform:scale(1.0);}'
-                    + pctMove + '%{-webkit-transform:scale(1.22);transform:scale(1.22);}'
-                    + (pctMove + pctPause) + '%{-webkit-transform:scale(1.22);transform:scale(1.22);}'
+                    + pctMove + '%{-webkit-transform:scale(' + sEnd + ');transform:scale(' + sEnd + ');}'
+                    + (pctMove + pctPause) + '%{-webkit-transform:scale(' + sEnd + ');transform:scale(' + sEnd + ');}'
                     + '100%{-webkit-transform:scale(1.0);transform:scale(1.0);}'
                     + '}'
                     + '@keyframes kenBurnsSinglePhoto {'
                     + '0%{-webkit-transform:scale(1.0);transform:scale(1.0);}'
-                    + pctMove + '%{-webkit-transform:scale(1.22);transform:scale(1.22);}'
-                    + (pctMove + pctPause) + '%{-webkit-transform:scale(1.22);transform:scale(1.22);}'
+                    + pctMove + '%{-webkit-transform:scale(' + sEnd + ');transform:scale(' + sEnd + ');}'
+                    + (pctMove + pctPause) + '%{-webkit-transform:scale(' + sEnd + ');transform:scale(' + sEnd + ');}'
                     + '100%{-webkit-transform:scale(1.0);transform:scale(1.0);}'
                     + '}';
                 mainImg.style.animation = 'none';
                 mainImg.style.webkitAnimation = 'none';
                 void mainImg.offsetHeight;
-                mainImg.style.animation = 'kenBurnsSinglePhoto ' + (totalMs / 1000) + 's ease-out forwards';
-                mainImg.style.webkitAnimation = 'kenBurnsSinglePhoto ' + (totalMs / 1000) + 's ease-out forwards';
+                mainImg.style.animation = 'kenBurnsSinglePhoto ' + (totalMs / 1000) + 's ' + kbEasing + ' forwards';
+                mainImg.style.webkitAnimation = 'kenBurnsSinglePhoto ' + (totalMs / 1000) + 's ' + kbEasing + ' forwards';
             }
 
             // Auto-iniciar rotación de fotos: tick persistente de 100ms que recorre el orden
@@ -1658,6 +1865,48 @@ class SlideGeneratorAgent:
 
         return None
 
+    def save_pan_zoom_config(self, article_id: Union[int, str], configs: List[Dict]) -> bool:
+        """
+        Persiste el bloque pan_zoom_config (jsonb) del artículo en Supabase.
+        Fail-soft: si la columna aún no existe (migración pendiente) avisa y sigue.
+        Requiere: ALTER TABLE articles ADD COLUMN IF NOT EXISTS pan_zoom_config jsonb;
+        """
+        if not configs:
+            return False
+        payload = {"pan_zoom_config": configs}
+        try:
+            if self.supabase:
+                self.supabase.table('articles').update(payload).eq('id', article_id).execute()
+                self.logger.info(f"pan_zoom_config guardado para artículo {article_id} ({len(configs)} fotos)")
+                return True
+        except Exception as e:
+            if 'pan_zoom_config' in str(e) and ('42703' in str(e) or 'does not exist' in str(e).lower()):
+                self.logger.warning(
+                    "Columna articles.pan_zoom_config no existe aún: ejecutar "
+                    "migrations/2026-12-01-pan-zoom-config.sql en Supabase.")
+            else:
+                self.logger.warning(f"No se pudo guardar pan_zoom_config para {article_id}: {e}")
+        if HAS_REQUESTS:
+            try:
+                resp = requests.patch(
+                    f"{self.supabase_url}/rest/v1/articles",
+                    params={"id": f"eq.{article_id}"},
+                    json=payload,
+                    headers={
+                        "apikey": self.supabase_key,
+                        "Authorization": f"Bearer {self.supabase_key}",
+                        "Content-Type": "application/json",
+                        "Prefer": "return=minimal",
+                    },
+                    timeout=15,
+                )
+                if resp.status_code in (200, 204):
+                    self.logger.info(f"pan_zoom_config (REST) guardado para artículo {article_id}")
+                    return True
+            except Exception as e:
+                self.logger.warning(f"Fallo REST al guardar pan_zoom_config para {article_id}: {e}")
+        return False
+
     def process_article_slide(self, article_id: Union[int, str], title: str, text: str,
                               audio_url: str = "", image_urls: Optional[List[str]] = None,
                               audio_duration: Optional[float] = None,
@@ -1702,7 +1951,15 @@ class SlideGeneratorAgent:
             if not audio_duration or audio_duration <= 0:
                 audio_duration = self.estimate_audio_duration(text)
 
-            images = self.process_images_for_slide(article_id, image_urls or [])
+            images = self.process_images_for_slide(article_id, image_urls or [], audio_duration=audio_duration)
+
+            # Config Ken Burns segura por foto: el orquestador la guarda en Supabase (pan_zoom_config)
+            self.last_pan_zoom = [
+                {"url": im.get("url"), **(im.get("pan_zoom") or {})}
+                for im in images if isinstance(im, dict) and im.get("pan_zoom")
+            ]
+            if self.last_pan_zoom:
+                self.save_pan_zoom_config(article_id, self.last_pan_zoom)
 
             html_content = self.create_slide_html(
                 article_id=article_id,
