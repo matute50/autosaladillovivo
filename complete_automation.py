@@ -40,7 +40,7 @@ if hasattr(sys.stdout, 'reconfigure'):
         pass
 
 # Importar arquitectura multi-agente
-from agents.orchestrator_agent import OrchestratorAgent
+from agents.orchestrator_agent import OrchestratorAgent, semantic_exit_code
 from agents.scraper_agent import ScraperAgent
 from agents.storage_agent import StorageAgent
 from agents.ai_rewriter_agent import AiRewriterAgent
@@ -165,7 +165,7 @@ def main():
         print(" SALADILLO VIVO — SISTEMA MULTI-AGENTE DE NOTICIAS, AUDIO Y SLIDES")
         print(f" Inicio: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
         print(f" Modo: {'Ejecución Única (--once)' if args.single_run else 'Servicio Continuo Automático'}")
-        print(f" Generación de audio: {'Desactivada (--no-audio)' if args.no_audio else 'Activada (Edge-TTS / gTTS + Pydub + Supabase Storage)'}")
+        print(f" Generación de audio: {'Desactivada (--no-audio)' if args.no_audio else 'Activada (gemini-3.8-flash-tts [motor principal] + Rime Coda/Edge/gTTS respaldos)'}")
         print(f" Generación de slides: {'Desactivada (--no-slides)' if args.no_slides else 'Activada (Zoom Suave Ken Burns + Slides Storage)'}")
         print(f" Archivo de Log: {LOG_FILE}")
         print("=================================================================")
@@ -179,8 +179,16 @@ def main():
     )
 
     if args.single_run:
-        success = automation.execute_full_pipeline()
         summary_path = os.path.join(DATA_DIR, 'cycle_summary.json')
+        # El resumen del ciclo anterior no describe este ciclo: se borra antes de
+        # correr para que un ciclo vacío o un crash no herede números viejos.
+        try:
+            if os.path.exists(summary_path):
+                os.remove(summary_path)
+        except OSError as exc:
+            print(f"[WARN] No pude borrar el resumen previo: {exc}")
+
+        success = automation.execute_full_pipeline()
         summary = {}
         if os.path.exists(summary_path):
             try:
@@ -196,16 +204,11 @@ def main():
                 "summary": summary
             }, ensure_ascii=False))
 
-        # Códigos semánticos para Hermes:
+        # Códigos semánticos para Hermes (misma fuente que el orquestador):
         # 0: Éxito con noticias publicadas
         # 2: Sin noticias nuevas en este ciclo (no requiere reintento)
         # 1: Fallo crítico
-        if not success:
-            sys.exit(1)
-        elif summary.get('scraped_count', 0) == 0 or summary.get('published_count', 0) == 0:
-            sys.exit(2)
-        else:
-            sys.exit(0)
+        sys.exit(semantic_exit_code(summary, success=success))
 
     def handle_signal(sig, frame):
         automation.stop_automation()

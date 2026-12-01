@@ -81,7 +81,9 @@ def build_speech_text(article: dict) -> str:
 
 
 def build_ssml(text: str, voice: str = "es-AR-Neural2-A") -> str:
-    """Convierte texto procesado → SSML semántico para Google TTS Neural2."""
+    """Convierte texto procesado → SSML semántico para Google TTS Neural2.
+    OJO: solo para motores que interpretan SSML (Edge / Google Neural2).
+    Gemini 3.8 Flash TTS NO interpreta SSML: usa build_gemini_prompt()."""
     processed = apply_rioplatense_phonetics(text)
     sentences = split_sentences(processed)
     
@@ -109,3 +111,18 @@ def build_ssml(text: str, voice: str = "es-AR-Neural2-A") -> str:
     
     ssml += '</prosody></voice></speak>'
     return ssml
+
+
+def build_gemini_prompt(text: str) -> str:
+    """Prompt para Gemini 3.8 Flash TTS (MOTOR PRINCIPAL de Saladillo Vivo).
+
+    Gemini 3.8 NO interpreta SSML: si le mandás <prosody>/<break>, la marca viaja
+    como texto. Acá va el tag tonal de SOUL.md + la reescritura fonética rioplatense,
+    sin ninguna etiqueta angular. La dirección de ritmo/actitud se envía aparte en
+    speech_metadata.style (constants/voice_directing.py)."""
+    processed = apply_rioplatense_phonetics(text or "")
+    processed = re.sub(r"<[^>]+>", " ", processed)      # si llega SSML de otro paso, se limpia
+    processed = re.sub(r"\s+", " ", processed).strip()
+    if not processed:
+        return ""
+    return f"{RIOP_LATENT_TAG} {processed}"

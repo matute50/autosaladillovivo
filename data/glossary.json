@@ -14,12 +14,12 @@
   },
   "audio": {
     "PBA": "Provincia de Buenos Aires",
-    "LFS": "Liga de Futbol de Saladillo",
+    "LFS": "Liga de Fútbol de Saladillo",
     "HCD": "achecede",
     "H.C.D.": "achecede",
-    "CES": "C-E-S",
+    "CES": "Cooperativa Eléctrica de Saladillo",
     "C.E.S.": "C-E-S",
-    "CURS": "Curs",
+    "CURS": "Centro Universitario Regional Saladillo",
     "CAPS": "Caps",
     "Cicaré": "Sicaré",
     "Delía": "De-lía",
@@ -37,13 +37,17 @@
     "Hall": "joll",
     "hall": "joll",
     "Dellatorre": "deyatorre",
-    "dellatorre": "deyatorre"
+    "dellatorre": "deyatorre",
+    "UBA": "Universidad de Buenos Aires",
+    "FRS": "Frigorífico Regional Saladillo"
   },
   "ambos": {
     "Saladillo vivo": "Saladillo Vivo",
     "saladillo vivo": "Saladillo Vivo",
     "saladillo": "Saladillo",
     "UNION APEADERRO": "Unión Apeadero",
-    "COOPERATIVA ELECTRICA DE SALADILLO": "Cooperativa Eléctrica de Saladillo"
+    "COOPERATIVA ELECTRICA DE SALADILLO": "Cooperativa Eléctrica de Saladillo",
+    "ESC 18": "Escuela 18",
+    "HCD": "Honorable Concejo Deliberante"
   }
 }

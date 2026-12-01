@@ -54,6 +54,7 @@ try:
 except ImportError:
     HAS_CV2 = False
 
+
 # --- Ken Burns seguro: rostros/textos nunca recortados (ver ken_burns_safe.py) ---
 from .ken_burns_safe import build_pan_zoom_config, pad_box as kb_pad_box
 
@@ -724,7 +725,9 @@ class SlideGeneratorAgent:
     def text_to_speech_rioplatense(self, text: str, language: str = 'es-ES') -> Optional[bytes]:
         """
         Convierte texto a audio con acento rioplatense auténtico.
-        Motor: Gemini 2.5 Flash TTS + preprocesamiento fonético (SOUL.md).
+        MOTOR PRINCIPAL: Gemini 3.8 Flash TTS con reescritura fonética SOUL.md.
+        RESPALDO: Voxtral/Saladillo-TTS preprocessor local (solo si Gemini falla o no está configurado).
+        Ningún caso deja de intentar Gemini antes de bajar a Voxtral local.
         """
         if not text:
             return None
@@ -733,6 +736,28 @@ class SlideGeneratorAgent:
         if len(clean_text) > 4000:
             clean_text = clean_text[:4000].rsplit('.', 1)[0] + "."
 
+        # ─── MOTOR PRINCIPAL: Gemini 3.8 Flash TTS ───
+        gemini_rotator = None
+        try:
+            from utils.gemini_tts_rotator import gemini_rotator as _rot
+            gemini_rotator = _rot
+        except ImportError:
+            pass
+
+        if gemini_rotator:
+            try:
+                from utils.ssml_builder import build_gemini_prompt
+                from constants.voice_directing import STYLE_BOLETIN
+                prompt = build_gemini_prompt(clean_text)
+                audio_bytes = gemini_rotator.synthesize(prompt, style=STYLE_BOLETIN)
+                if audio_bytes and len(audio_bytes) > 1000:
+                    self.logger.info(f"✅ Gemini TTS [MOTOR PRINCIPAL]: {len(audio_bytes)} bytes | VOZ: {getattr(gemini_rotator, 'GEMINI_VOICE', '?')} | SOUL.md aplicado")
+                    return audio_bytes
+                self.logger.warning("⚠️ Gemini TTS sin audio en slides (API/cuota/gate enforce) → respaldo Voxtral local")
+            except Exception as e:
+                self.logger.warning(f"⚠️ Gemini TTS falló en slides ({type(e).__name__}: {e}) → respaldo Voxtral local")
+
+        # ─── RESPALDO VOXTRAL LOCAL ───
         try:
             from saladillo_tts_preprocessor import generate_audio
             import tempfile
@@ -743,7 +768,7 @@ class SlideGeneratorAgent:
                 if os.path.exists(temp_output) and os.path.getsize(temp_output) > 1000:
                     with open(temp_output, 'rb') as f:
                         audio_bytes = f.read()
-                    self.logger.info(f"Voz rioplatense sintetizada: {len(audio_bytes)} bytes")
+                    self.logger.info(f"Voz rioplatense sintetizada (respaldo Voxtral): {len(audio_bytes)} bytes")
                     return audio_bytes
             finally:
                 if os.path.exists(temp_output):

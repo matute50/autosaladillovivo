@@ -18,6 +18,13 @@ import { NewsSlidePlayer } from '@/components/NewsSlidePlayer';
 
 // Simplified VideoSection for Desktop Only
 
+// Intro de noticias = logo sonoro. public/videos_intro/noticias.mp4 trae pista AAC
+// (ffprobe: h264 + aac, 4.637 s), así que debe oírse, no mutarse.
+const NEWS_INTRO_SRC = "/videos_intro/noticias.mp4?v=20b";
+// Piso de audibilidad del jingle: la locución de los slides corre en volumen 1
+// (AUDIO LEVELLING v23.1) y el slider persistido arranca en 0.2.
+const NEWS_INTRO_VOLUME_FLOOR = 0.6;
+
 const VideoSection: React.FC = () => {
   const [isFullScreen, setIsFullScreen] = useState(false);
   const playerContainerRef = useRef<HTMLDivElement>(null);
@@ -188,6 +195,51 @@ const VideoSection: React.FC = () => {
       }
     }
   }, [volume, isMuted, isHtmlSlideActive, currentVideo]);
+
+  // --- INTRO DE NOTICIAS CON AUDIO (logo sonoro) ---
+  // El <video> de la intro estaba hard-muted en el JSX, así que el jingle no se oía
+  // mientras la locución del slide sí (muted=false, volume=1). Ahora la intro se
+  // comporta igual que la locución/branding: audible SIEMPRE por defecto.
+  // Solo se mutea si el usuario BAJÓ EXPLÍCITAMENTE el slider a 0.
+  const newsIntroRetryIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const newsIntroRefCallback = (el: HTMLVideoElement | null) => {
+    if (!el) {
+      // Desmontado: limpiar intervalo de reintentos
+      if (newsIntroRetryIntervalRef.current) {
+        clearInterval(newsIntroRetryIntervalRef.current);
+        newsIntroRetryIntervalRef.current = null;
+      }
+      return;
+    }
+    if (!isNewsIntroActive) return;
+
+    // Fallback: si el store aún no hidrató (volume=0), asumimos 0.2 (default persistido)
+    const effectiveVolume = volume > 0 ? volume : 0.2;
+    // La intro es branding: suena salvo que el usuario haya puesto el slider en 0
+    const audible = effectiveVolume > 0;
+    el.muted = !audible;
+    el.volume = audible ? Math.max(effectiveVolume, NEWS_INTRO_VOLUME_FLOOR) : 0;
+
+    const tryPlay = () => el.play().catch(() => {});
+
+    // Intentar reproducir; el navegador puede bloquear el autoplay con sonido
+    tryPlay();
+
+    // Si quedó muteado, establecer un intervalo de reintentos cada 500ms
+    // para intentar capturar la ventana de gesture del usuario (hasta ~1-2s después del click)
+    if (el.muted && !newsIntroRetryIntervalRef.current) {
+      newsIntroRetryIntervalRef.current = setInterval(() => {
+        // Si el usuario ya desmutió manualmente, detener los reintentos
+        if (!el.muted) {
+          clearInterval(newsIntroRetryIntervalRef.current!);
+          newsIntroRetryIntervalRef.current = null;
+          return;
+        }
+        tryPlay();
+      }, 500);
+    }
+  };
 
 
   const [playBackgroundEarly, setPlayBackgroundEarly] = useState(false);
@@ -797,11 +849,17 @@ const VideoSection: React.FC = () => {
                   className="absolute inset-0 z-[998] bg-black"
                 >
                   <video
-                    src="/videos_intro/noticias.mp4?v=20b"
-                    autoPlay
+                    ref={newsIntroRefCallback}
+                    src={NEWS_INTRO_SRC}
                     playsInline
-                    muted
-                    className="w-full h-full object-contain"
+                    muted={false}
+                    className="w-full h-full object-contain cursor-pointer"
+                    onClick={(e) => {
+                      const v = e.currentTarget;
+                      v.muted = false;
+                      v.volume = 1;
+                      v.play().catch(() => {});
+                    }}
                     onEnded={() => {
                       setIsNewsIntroActive(false);
                       try {
@@ -821,6 +879,27 @@ const VideoSection: React.FC = () => {
                       } catch (err) {}
                     }}
                   />
+                  {/* Botón flotante para asegurar audio si el navegador bloqueó el autoplay con sonido */}
+                  <div className="absolute bottom-6 right-6 z-[999] pointer-events-auto">
+                    <button
+                      onClick={() => {
+                        const v = document.querySelector('video[src*="noticias.mp4"]') as HTMLVideoElement | null;
+                        if (v) {
+                          v.muted = false;
+                          v.volume = 1;
+                          // Detener reintentos automáticos si el usuario actuó
+                          const ref = (document.querySelector('[data-news-intro]') as any)?.current;
+                          if (ref?.newsIntroRetryIntervalRef) {
+                            clearInterval(ref.newsIntroRetryIntervalRef);
+                          }
+                          v.play().catch(() => {});
+                        }
+                      }}
+                      className="flex items-center gap-2 bg-red-600/90 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold text-sm shadow-lg backdrop-blur-md transition-all animate-bounce"
+                    >
+                      <span>🔊 Activar audio</span>
+                    </button>
+                  </div>
                 </motion.div>
               )}
 

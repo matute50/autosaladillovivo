@@ -63,6 +63,59 @@ if not logger.handlers:
     logger.addHandler(sh)
 
 
+# ---------------------------------------------------------------------------
+# Reporte de ciclo + código de salida semántico (fuente única de verdad)
+# ---------------------------------------------------------------------------
+# complete_automation.py decide el exit code leyendo data/cycle_summary.json.
+# Por eso TODO ciclo que termina debe escribir su propio resumen: si una rama
+# temprana (ciclo vacío) sale sin escribirlo, queda el resumen del ciclo
+# anterior y un ciclo sin novedades se reporta como "publicado".
+CYCLE_SUMMARY_FILE = 'cycle_summary.json'
+
+
+def build_cycle_report(start_time, *, execution_id=1, scraped_count=0, drafts_saved=0,
+                       ai_modified=0, audios_generated=0, slides_generated=0,
+                       db_updated=0, published_count=0, now=None):
+    """Arma el resumen con las claves exactas que consume complete_automation.py."""
+    now = now or datetime.now()
+    return {
+        'execution_id': execution_id,
+        'start_time': start_time.isoformat(),
+        'end_time': now.isoformat(),
+        'duration_seconds': (now - start_time).total_seconds(),
+        'scraped_count': scraped_count,
+        'drafts_saved_to_db': drafts_saved,
+        'ai_modified_count': ai_modified,
+        'audios_generated_count': audios_generated,
+        'slides_generated_count': slides_generated,
+        'db_updated_with_ai_audio_slide': db_updated,
+        'published_count': published_count,
+        'success_rate': (published_count / ai_modified * 100) if ai_modified else 100.0,
+        'timestamp': now.isoformat(),
+    }
+
+
+def write_cycle_report(report, data_dir=DATA_DIR):
+    """Escribe el resumen SIEMPRE, inclusive en ciclos vacíos."""
+    with open(os.path.join(data_dir, CYCLE_SUMMARY_FILE), 'w', encoding='utf-8') as f:
+        json.dump(report, f, ensure_ascii=False, indent=2)
+    return report
+
+
+def semantic_exit_code(report, *, success=True):
+    """Códigos semánticos para Hermes:
+      0 = éxito con noticias publicadas
+      2 = sin noticias nuevas en este ciclo (no requiere reintento)
+      1 = fallo crítico
+    Resumen ausente o vacío NUNCA puede leerse como éxito.
+    """
+    if not success:
+        return 1
+    if not report or report.get('scraped_count', 0) == 0 or report.get('published_count', 0) == 0:
+        return 2
+    return 0
+
+
 class OrchestratorAgent:
     """
     Orquestador multi-agente del ciclo de noticias y streaming de audio.
@@ -180,6 +233,13 @@ class OrchestratorAgent:
             if not pending_db:
                 logger.info("✅ No hay tareas pendientes en la base de datos.")
                 save_article_state(DATA_DIR, article_state, duplicate_articles=duplicate_articles)
+                write_cycle_report(build_cycle_report(
+                    start_time,
+                    execution_id=self.execution_count + 1,
+                    scraped_count=0,
+                ))
+                self.execution_count += 1
+                self.last_execution = datetime.now()
                 return True
             logger.info(f"🔁 Se encontraron {len(pending_db)} artículos en borrador para continuar el flujo.")
             articles_to_process = pending_db
@@ -243,7 +303,14 @@ class OrchestratorAgent:
 
         if not articles_to_process:
             save_article_state(DATA_DIR, article_state, processed_articles=processed_for_state, duplicate_articles=duplicate_articles)
+            write_cycle_report(build_cycle_report(
+                start_time,
+                execution_id=self.execution_count + 1,
+                scraped_count=len(scraped_articles),
+            ))
             logger.info("ℹ️ Ciclo vacío: ningún artículo nuevo para procesar.")
+            self.execution_count += 1
+            self.last_execution = datetime.now()
             return True
 
         # ----------------------------------------------------------------------
@@ -460,30 +527,22 @@ class OrchestratorAgent:
                 logger.warning(f"[QA-Final] Excepción en auditoría final: {e}")
 
         # Generar reporte de ciclo
-        duration = datetime.now() - start_time
-        cycle_report = {
-            'execution_id': self.execution_count + 1,
-            'start_time': start_time.isoformat(),
-            'end_time': datetime.now().isoformat(),
-            'duration_seconds': duration.total_seconds(),
-            'scraped_count': len(scraped_articles),
-            'drafts_saved_to_db': len(articles_to_process),
-            'ai_modified_count': len(modified_list),
-            'audios_generated_count': audios_generated,
-            'slides_generated_count': slides_generated,
-            'db_updated_with_ai_audio_slide': updated_count,
-            'published_count': published_count,
-            'success_rate': (published_count / len(modified_list) * 100) if modified_list else 100.0,
-            'timestamp': datetime.now().isoformat()
-        }
-
-        with open(os.path.join(DATA_DIR, 'cycle_summary.json'), 'w', encoding='utf-8') as f:
-            json.dump(cycle_report, f, ensure_ascii=False, indent=2)
+        cycle_report = write_cycle_report(build_cycle_report(
+            start_time,
+            execution_id=self.execution_count + 1,
+            scraped_count=len(scraped_articles),
+            drafts_saved=len(articles_to_process),
+            ai_modified=len(modified_list),
+            audios_generated=audios_generated,
+            slides_generated=slides_generated,
+            db_updated=updated_count,
+            published_count=published_count,
+        ))
 
         self.execution_count += 1
         self.last_execution = datetime.now()
 
-        logger.info(f"🎉 Ciclo completado con éxito en {duration.total_seconds():.1f} segundos.")
+        logger.info(f"🎉 Ciclo completado con éxito en {cycle_report['duration_seconds']:.1f} segundos.")
         save_article_state(DATA_DIR, article_state, processed_articles=modified_list, duplicate_articles=duplicate_articles, status='published')
         return True
 

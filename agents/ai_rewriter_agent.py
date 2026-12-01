@@ -8,7 +8,7 @@ bajo estricto estilo periodístico rioplatense bonaerense para Saladillo Vivo.
 Características:
 - Enfoque Free-First: prioriza proveedores gratuitos (GLM → Groq → Gemini → OpenRouter → OpenAI).
 - Fallback heurístico local funcional sin APIs externas.
-- Directivas editoriales para noticiero radial (TTS) y gancho de imagen (máx 8 palabras).
+|- Directivas editoriales para noticiero radial (TTS) y gancho de imagen (máx 14 palabras).
 - Compatibilidad total con JSON estricto y respuestas flexibles de LLM.
 """
 
@@ -20,6 +20,13 @@ import unicodedata
 import logging
 from datetime import datetime
 from typing import Dict, Optional, List, Union
+
+# El pipeline se ejecuta desde la raíz del repo; garantizamos el path igual para
+# llamadas sueltas (scripts/, tests/) y poder traer los constantes del pipeline.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from constants.voice_directing import REDACTOR_JSON_RULES
+from utils.tts_normalizer import build_parts_from_text, validate_parts
 
 try:
     import requests
@@ -91,7 +98,7 @@ class AiRewriterAgent:
     """
     Agente de IA especializado en reescritura periodística local para Saladillo Vivo.
     Transforma noticias scrapedas en formatos listos para TTS (locución radial)
-    y gancho de imagen (máx 6 palabras), con estilo rioplatense bonaerense.
+    y gancho de imagen (máx 14 palabras), con estilo rioplatense bonaerense.
     """
     def __init__(self):
         self.env = load_env_variables()
@@ -157,9 +164,9 @@ Si el despacho corresponde a una noticia de orden NACIONAL o INTERNACIONAL sin a
 
 Si la noticia SÍ es local o regional, incluye "es_local_regional": true y cumple las siguientes 5 directivas:
 
-1. TÍTULO VISUAL / GANCHO PARA IMAGEN (titulo_gancho_imagen — MÁXIMO 8 PALABRAS, OBLIGATORIO):
+1. TÍTULO VISUAL / GANCHO PARA IMAGEN (titulo_gancho_imagen — MÁXIMO 14 PALABRAS, OBLIGATORIO):
    - Objetivo: superponer sobre la foto de portada, slides y tarjetas: va centrado y debe componerse para ocupar como máximo 3 líneas de texto.
-   - Regla: ENTRE 3 Y 8 PALABRAS EXACTAMENTE. Prohibido exceder las 8.
+   - Regla: ENTRE 3 Y 14 PALABRAS EXACTAMENTE. Prohibido exceder las 14.
    - Estilo: Potente, directo y enérgico. Genera clic sin palabras vacías: el lector entiende el tema al instante.
    - Ejemplos: "Corte de luz en Saladillo" | "Inauguran nuevo polideportivo municipal" | "Alerta por tormentas fuertes" | "Homenaje a Aída Friggieri" | "Gran festejo por el aniversario".
 
@@ -183,15 +190,17 @@ Si la noticia SÍ es local o regional, incluye "es_local_regional": true y cumpl
    - CERO REPETICIÓN: Cada frase debe sumar un dato nuevo. No repitas palabras ni ideas entre el inicio y el cierre.
    - ESTILO: Como se habla en la radio bonaerense/rioplatense: cercano, natural, empático y con rigor periodístico. Cuidá la correcta acentuación (llegó, anunció, inauguró, continuará).
 
-4. ADAPTACIÓN FONÉTICA RIOPLATENSE (APLICACIÓN DE SOUL.md):
-   - El texto será locutado por Gemini 2.5 Flash TTS (motor oficial). Para que suene a locutor local del interior bonaerense, aplicá las reglas de pronunciación y modismos de SOUL.md sobre texto ortográficamente correcto (el motor aplica el sheísmo y la aspiración suave de la s con acento rioplatense bonaerense).
-   - PUNTUACIÓN ESTRATÉGICA (RESPIRACIÓN): los motores TTS modernos se guían por la puntuación para la emotividad:
+4. DIRECCIÓN VOCAL (MOTOR: Gemini 3.8 Flash TTS con CASTING PERSISTENTE):
+   - La IDENTIDAD de la voz ya está casteada una sola vez (voice_id fijo del Conductor o la Coconductora): en el texto NUNCA hay que describir la voz, la edad, el acento ni el timbre, y está prohibido pedirlo al motor.
+   - El ESTILO se envía aparte, por tramo, en "narracion_parts[].speech_metadata.style" (ver punto 8).
+   - La PROSODIA se logra sólo con puntuación:
      * Comas , para pausas breves y naturales.
      * Puntos seguidos . para bajar el tono y separar ideas.
-     * Puntos suspensivos ... para generar expectativa o transición suave (por ejemplo entre el título y el desarrollo).
-   - GUÍA DE LA S ASPIRADA (BONAERENSE): estructurá las frases para que la "s" en posición final o ante consonante se suavice de forma natural. Evitá aglomerar muchas consonantes cerradas seguidas que fuercen una "s" sibilante o marcada. Preferí un ritmo fluido, llano y relajado, típico del interior bonaerense, reacomodando el orden de las palabras si hace falta para que fluyan suaves.
+     * Puntos suspensivos ... para generar expectativa o transición suave.
+     * Doble guion (—) para incisos que se leen con leve descenso de tono.
+   - Español bonaerense ORTOGRÁFICAMENTE CORRECTO: prohibido deformar letras para simular la pronunciación (nada de "eh" por "es", "sh" por "s", "j" por "g"). El acento lo pone el motor, el texto se escribe bien.
    - SIGNOS DE ENTONACIÓN SÓLO CON ÉNFASIS GENUINO: usá exclamación e interrogación únicamente cuando el tono periodístico requiera un énfasis emocional real. Evitá sobreactuar: en una locución neutra de noticias, la exclamación debe ser la excepción, no la regla.
-   - NÚMEROS EN LETRAS: Escribí los números enteros en letras ("mil novecientos noventa" en lugar de "1990") para evitar lecturas erróneas del TTS.
+   - CIFRAS LISTAS PARA LEER: redondeá y escribí en letras los números extensos (el pipeline normaliza rutas, importes, porcentajes, fechas y horarios, pero una cifra ambigua o sin formato se lee mal).
 
 5. ANÁLISIS DE TONO (campo tono) — asigná UNA etiqueta según el carácter de la noticia:
    - "SOLEMNE": necrológicas, accidentes, tragedias (ritmo pausado, tono grave).
@@ -224,13 +233,22 @@ Si la noticia SÍ es local o regional, incluye "es_local_regional": true y cumpl
      * "bajada": Quién lo dijo con cargo, o la explicación del número (ej. "José Luis Salomón | Intendente", "Inversión municipal con fondos propios").
    - "remate": Frase corta de cierre para el último tercio del slide (máximo 8 a 10 palabras, ej. "Trabajos previstos para antes de fin de mes").
 
+{REDACTOR_JSON_RULES}
 RESPONDE EXCLUSIVAMENTE CON UN OBJETO JSON VÁLIDO CON ESTA ESTRUCTURA EXACTA:
 {{
   "es_local_regional": true,
   "tono": "NEUTRAL",
   "titulo_radial": "Titular radial corto y directo en presente (máximo 12 palabras)",
-  "titulo_gancho_imagen": "Gancho imagen de 3 a 8 palabras",
+  "titulo_gancho_imagen": "Gancho imagen de 3 a 14 palabras",
   "contenido_optimizado": "Texto radial de 80 a 110 palabras: arranque de impacto, desarrollo de impacto comunitario y frase conclusiva de cierre; números en letras; puntuación estratégica...",
+  "narracion_parts": [
+    {{"text": "Gancho inicial (12 a 40 palabras), listo para leerse palabra por palabra",
+      "speech_metadata": {{"style": "formal news broadcast, authoritative, clear diction"}}}},
+    {{"text": "Desarrollo informativo con comas respiratorias y datos desgranados",
+      "speech_metadata": {{"style": "composed, analytical, measured pacing"}}}},
+    {{"text": "Servicio o cierre cívico con frase conclusiva",
+      "speech_metadata": {{"style": "calm, reassuring civic guidance, clear cadence"}}}}
+  ],
   "meta_description": "Resumen conciso para SEO...",
   "palabras_clave": ["Saladillo", "tema1", "tema2"],
   "slide_visuals": {{
@@ -528,11 +546,11 @@ RESPONDE EXCLUSIVAMENTE CON UN OBJETO JSON VÁLIDO CON ESTA ESTRUCTURA EXACTA:
         """
         Fallback editorial algorítmico local en caso de ausencia de API Keys o error de red.
         Reestructura el texto con reglas de estilo periodístico radial de Saladillo Vivo
-        y título gancho de MÁXIMO 8 PALABRAS (para gancho sobre imagen).
+        y título gancho de MÁXIMO 14 PALABRAS (para gancho sobre imagen).
         """
-        # Limpiar y condensar a título gancho de MÁXIMO 8 PALABRAS
+        # Limpiar y condensar a título gancho de MÁXIMO 14 PALABRAS
         clean_title = re.sub(r'[\r\n]+', ' ', title).strip()
-        hook_title = self._clamp_title_to_max_words(clean_title, max_words=8)
+        hook_title = self._clamp_title_to_max_words(clean_title, max_words=14)
 
         paragraphs = [p.strip() for p in content.split('\n') if len(p.strip()) > 30]
         if not paragraphs:
@@ -674,10 +692,10 @@ RESPONDE EXCLUSIVAMENTE CON UN OBJETO JSON VÁLIDO CON ESTA ESTRUCTURA EXACTA:
             ai_result = self.local_heuristic_fallback(title, content)
             used_provider = 'Fallback Heurístico Local'
 
-        # Construir titulo_gancho_imagen si no vino (clamp a 8 palabras del radial o título original)
+        # Construir titulo_gancho_imagen si no vino (clamp a 14 palabras del radial o título original)
         if 'titulo_gancho_imagen' not in ai_result or not ai_result.get('titulo_gancho_imagen'):
             source_for_hook = ai_result.get('titulo_radial') or ai_result.get('titulo_optimizado') or title
-            ai_result['titulo_gancho_imagen'] = self._clamp_title_to_max_words(source_for_hook, max_words=8)
+            ai_result['titulo_gancho_imagen'] = self._clamp_title_to_max_words(source_for_hook, max_words=14)
 
         # Clamp duro final del título radial a 12 palabras
         if ai_result.get('titulo_radial'):
@@ -738,10 +756,44 @@ RESPONDE EXCLUSIVAMENTE CON UN OBJETO JSON VÁLIDO CON ESTA ESTRUCTURA EXACTA:
             final_contenido = ai_result.get('contenido_optimizado', content)
             final_meta = meta_desc
 
+        # ─── NARRACIÓN MULTIPARTE PARA TTS (nivel 2 de la dirección vocal) ───
+        # El redactor debe devolver "narracion_parts" (2-3 tramos con su estilo).
+        # Si viene ausente o sucio, se arma el arreglo de forma determinista desde
+        # el contenido, para que el pipeline nunca pierda la dirección por tramo.
+        _kicker = str(slide_visuals.get('kicker') or '') if isinstance(slide_visuals, dict) else ''
+        _seccion = f"{final_titulo} {_kicker}"
+
+        raw_parts = None
+        for _alt in ('narracion_parts', 'narration_parts', 'tramos', 'parts'):
+            valor = ai_result.get(_alt)
+            if isinstance(valor, list) and valor:
+                raw_parts = valor
+                break
+        if raw_parts:
+            raw_parts = [
+                {**p, 'text': strip_media_mentions(str(p.get('text', '')))} if isinstance(p, dict) else p
+                for p in raw_parts
+            ]
+
+        narracion_parts, avisos_voz = validate_parts(
+            raw_parts or [], strict=False, section=_seccion, tono=_tono_raw
+        )
+        if not narracion_parts:
+            narracion_parts = build_parts_from_text(final_contenido, section=_seccion, tono=_tono_raw)
+            if narracion_parts:
+                print("    [AiRewriterAgent] narracion_parts ausente o inválido: se armó por progresión determinista")
+        if narracion_parts:
+            # Lo publicado (slides/subtítulos) y lo locutado deben ser el MISMO texto
+            final_contenido = " ".join(p['text'] for p in narracion_parts).strip()
+        if avisos_voz:
+            print(f"    [AiRewriterAgent] Avisos de dirección vocal ({len(avisos_voz)}): "
+                  + " | ".join(avisos_voz[:4]))
+
         return {
             'titulo_ia': final_titulo,          # Título radial (hasta 12 palabras)
-            'titulo_gancho_imagen': final_gancho,  # Gancho imagen (máx 6 palabras)
+            'titulo_gancho_imagen': final_gancho,  # Gancho imagen (máx 14 palabras)
             'contenido_ia': final_contenido,
+            'narracion_parts': narracion_parts,
             'tono': _tono_raw,
             'meta_description': final_meta,
             'meta_keywords': ai_result.get('palabras_clave', ['Saladillo']),

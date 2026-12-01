@@ -70,7 +70,8 @@ from utils.gemini_tts_rotator import (
     GEMINI_TTS_MODEL_DEFAULT,
     is_wav_payload,
 )
-from utils.ssml_builder import build_ssml, apply_rioplatense_phonetics, STYLE_TAG
+from utils.ssml_builder import build_ssml, build_gemini_prompt, apply_rioplatense_phonetics, STYLE_TAG
+from constants.voice_directing import ROLES, ROLE_CONDUCTOR, ROLE_COCONDUCTOR, STYLE_BOLETIN
 try:
     from utils.tts_phonetic_adapter import adapt_text_for_tts
 except ImportError:
@@ -89,9 +90,9 @@ from .constants import INSTITUTIONAL_CLOSING_PHRASES  # noqa: F401
 GEMINI_TTS_STYLE_TAG = STYLE_TAG
 
 def build_ssml(text: str) -> str:
-    """Construye el prompt completo para Gemini TTS con tag de estilo y reescritura fonética."""
-    phonetic_text = apply_rioplatense_phonetics(text)
-    return f"{GEMINI_TTS_STYLE_TAG} {phonetic_text}"
+    """Construye el prompt completo para Gemini TTS con tag de estilo y reescritura fonética.
+    Delegado en utils.ssml_builder.build_gemini_prompt: Gemini 3.8 no interpreta SSML."""
+    return build_gemini_prompt(text)
 
 
 class AudioGeneratorAgent:
@@ -332,15 +333,20 @@ class AudioGeneratorAgent:
 
     def text_to_speech_rime(self, text: str, voice: Optional[str] = None) -> Optional[bytes]:
         """
-        TTS vía Rime Coda REST API — prioridad 2 del pipeline.
+        TTS vía Rime Coda REST API — RESPALDO 1/3 del pipeline.
         Usa voces argentinas específicas (cielo / abril / solsticio).
         Retorna MP3 bytes o None en caso de fallo.
+        Guard contra identificadores de Edge: si se recibe un id tipo es-AR-TomasNeural,
+        lo reemplaza por el siguiente de su ciclo para evitar HTTP 400 "Invalid speaker".
         """
         if not self.rime_api_key or not HAS_REQUESTS:
             logger.warning("⚠️ RIME_API_KEY no configurada; omitiendo Rime TTS")
             return None
 
         rime_voice = voice or self.rime_default_voice
+        if rime_voice and "Neural" in rime_voice:
+            logger.warning(f"⚠️ Voz de Edge detectada ('{rime_voice}') para Rime Coda → eligiendo del ciclo")
+            rime_voice = self._rime_next_voice()
 
         payload = {
             "text": text,
@@ -381,41 +387,46 @@ class AudioGeneratorAgent:
                        prefer_engine: Optional[str] = None) -> Optional[bytes]:
         """
         Convierte texto a audio con máxima fidelidad rioplatense.
-        Orden de prioridad:
-        1. Gemini 2.5 Flash TTS (multi-key rotativo, SSML + SOUL.md) — motor oficial principal.
-        2. Rime Coda TTS (voces argentinas: cielo / abril / solsticio, $50/mes free tier).
-        3. Edge TTS (voces neurales argentinas) — respaldo secundario.
-        4. Google TTS (gTTS) con tld='com.ar' — respaldo genérico.
+        Orden de motores (política de Saladillo Vivo, sin excepción):
+        1. gemini-3.8-flash-tts (multi-key rotativo, SOUL.md) — MOTOR PRINCIPAL.
+           Siempre se intenta primero; ningún respaldo se elige sin agotarlo de verdad.
+        2. Rime Coda TTS (voces argentinas reales: cielo / abril / solsticio) — RESPALDO 1.
+        3. Edge TTS (voces neurales argentinas) — RESPALDO 2.
+        4. Google TTS (gTTS) con tld='com.ar' — RESPALDO 3.
 
         prefer_engine: si se pasa ('gemini'|'rime'|'edge'|'gtts'), ese motor se intenta
         PRIMERO. Se usa para que la frase institucional de cierre suene con la MISMA
         voz/motor que el cuerpo de la noticia cuando hay que sintetizarlos por separado.
         """
-        # ─── 1° PRIORIDAD: Gemini TTS (rotador multi-key REST) + SOUL.md ───
-        # Orden pedido por el usuario: mientras las cuentas de Google funcionen,
-        # se usa Gemini; Rime Coda (voces AR) y Edge TTS quedan como respaldo.
+        # ─── 1° MOTOR: Gemini 3.8 Flash TTS (rotador multi-key REST) + SOUL.md ───
+        # Pedido del usuario: gemini-3.8-flash-tts es la primera opción SIEMPRE. El gate
+        # de calidad repara la carga útil (utils/tts_normalizer.repair_parts) en vez de
+        # rechazarla, así un problema de formato nunca manda el audio a Edge TTS.
         if prefer_engine in (None, 'gemini'):
             try:
                 prompt = build_ssml(text)
-                audio_bytes = gemini_rotator.synthesize(prompt)
+                audio_bytes = gemini_rotator.synthesize(prompt, style=STYLE_BOLETIN)
                 if audio_bytes and len(audio_bytes) > 1000:
                     self._last_engine = 'gemini'
-                    logger.info(f"✅ Gemini TTS (principal): {len(audio_bytes)} bytes | VOZ: {GEMINI_VOICE} | SOUL.md aplicado")
+                    logger.info(f"✅ Gemini TTS [MOTOR PRINCIPAL {GEMINI_TTS_MODEL_DEFAULT}]: {len(audio_bytes)} bytes | VOZ: {GEMINI_VOICE} | SOUL.md aplicado")
                     return audio_bytes
-                logger.warning("⚠️ Gemini TTS sin audio, intentando fallback Rime Coda...")
+                logger.warning(f"⚠️ Gemini TTS [{GEMINI_TTS_MODEL_DEFAULT}] sin audio (API/cuota/gate enforce) → respaldo 1/3: Rime Coda")
             except Exception as e:
-                logger.warning(f"⚠️ Gemini TTS falló ({type(e).__name__}: {e}), probando fallback Rime Coda...")
+                logger.warning(f"⚠️ Gemini TTS falló ({type(e).__name__}: {e}) → respaldo 1/3: Rime Coda")
 
-        # ─── 2° PRIORIDAD: Rime Coda TTS (voces argentinas, $50/mes free tier) ───
+        # ─── RESPALDO 1/3: Rime Coda TTS (voces argentinas, $50/mes free tier) ───
         if prefer_engine in (None, 'rime', 'gemini'):
-            rime_bytes = self.text_to_speech_rime(text, voice=voice)
+            # OJO: Rime Coda solo entiende sus propios speakers (cielo/abril/solsticio).
+            # La voz editorial de Edge (es-AR-TomasNeural) NO es un speaker de Rime y
+            # provocaba HTTP 400 "Invalid speaker" → siempre se deja elegir a Rime.
+            rime_bytes = self.text_to_speech_rime(text)
             if rime_bytes and len(rime_bytes) > 1000:
                 self._last_engine = 'rime'
                 return rime_bytes
             if rime_bytes is not None:
                 logger.warning("⚠️ Rime Coda TTS generó audio muy pequeño, intentando fallback Edge TTS...")
 
-        # ─── 3° PRIORIDAD: Edge TTS (Azure neural, voces AR alternadas) ───
+        # ─── RESPALDO 2/3: Edge TTS (Azure neural, voces AR alternadas) ───
         if HAS_EDGE_TTS:
             try:
                 tts_voice = voice or self.next_voice()
@@ -443,13 +454,13 @@ class AudioGeneratorAgent:
 
                 if audio_bytes and len(audio_bytes) > 1000:
                     self._last_engine = 'edge'
-                    logger.info(f"✅ Edge TTS (principal): {len(audio_bytes)} bytes | VOZ: {tts_voice}")
+                    logger.info(f"✅ Edge TTS [RESPALDO 2/3]: {len(audio_bytes)} bytes | VOZ: {tts_voice}")
                     return audio_bytes
-                logger.warning("⚠️ Edge TTS generó audio muy pequeño, intentando fallback Gemini...")
+                logger.warning("⚠️ Edge TTS [respaldo 2/3] generó audio muy pequeño → respaldo 3/3: gTTS")
             except Exception as e:
-                logger.warning(f"⚠️ Edge TTS principal falló ({type(e).__name__}: {e}), probando fallback Gemini TTS...")
+                logger.warning(f"⚠️ Edge TTS [respaldo 2/3] falló ({type(e).__name__}: {e}) → respaldo 3/3: gTTS")
 
-        # 4. Respaldo: Google TTS (gTTS) con tld='com.ar'
+        # ─── RESPALDO 3/3: Google TTS (gTTS) con tld='com.ar' ───
         if HAS_GTTS:
             for tld_option in ['com.ar', 'com']:
                 try:

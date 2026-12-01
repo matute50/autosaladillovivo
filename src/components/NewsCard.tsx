@@ -37,12 +37,12 @@ const NewsCard: React.FC<NewsCardProps> = ({ newsItem, index = 0, className = ''
   const truncateWords = (text: string, maxWords: number): string => {
     const words = text.trim().split(/\s+/);
     if (words.length <= maxWords) return words.join(' ');
-    return words.slice(0, maxWords).join(' ') + '…';
+    // No agregar ellipsis: mostrar hasta el límite sin cortar con "…"
+    return words.slice(0, maxWords).join(' ');
   };
 
-  // Tanto en noticia destacada como en tarjetas de la grilla se muestra el título completo
-  // limitado a 14 palabras; la tipografía responsiva fluida (cqw) asegura que entre entero sobre la imagen.
-  const title = truncateWords(cleanFull(rawTitle) || cleanFull(ganchoImagen), 14);
+  // Máximo 14 palabras: el backend clampa a 14; el frontend muestra todo sin ellipsis
+  const title = truncateWords(cleanFull(rawTitle || cleanFull(ganchoImagen)), 14);
 
   const finalImageUrl = getHighResolutionImageUrl(newsItem.image_url || newsItem.imageUrl);
   
@@ -159,26 +159,26 @@ const NewsCard: React.FC<NewsCardProps> = ({ newsItem, index = 0, className = ''
     // Tarjetas estándar (grid, carrusel, columnas)
     if (len > 100) {
       return {
-        fontSize: 'clamp(0.6rem, 3.1cqw, 0.8rem)',
-        lineHeight: '1.1',
-        className: 'text-[10px] sm:text-[11px] md:text-xs',
+        fontSize: 'clamp(0.6rem, 2.8cqw, 0.78rem)',
+        lineHeight: '1.2',
+        className: 'text-[9px] sm:text-[10px] md:text-xs',
       };
     } else if (len > 70) {
       return {
-        fontSize: 'clamp(0.75rem, 3.6cqw, 0.95rem)',
-        lineHeight: '1.18',
-        className: 'text-[11px] sm:text-xs md:text-sm',
+        fontSize: 'clamp(0.7rem, 3.2cqw, 0.9rem)',
+        lineHeight: '1.22',
+        className: 'text-[10px] sm:text-xs md:text-sm',
       };
     } else if (len > 40) {
       return {
-        fontSize: 'clamp(0.82rem, 4.1cqw, 1.05rem)',
-        lineHeight: '1.2',
+        fontSize: 'clamp(0.85rem, 3.8cqw, 1.1rem)',
+        lineHeight: '1.25',
         className: 'text-xs sm:text-sm md:text-base',
       };
     } else {
       return {
-        fontSize: 'clamp(0.9rem, 4.6cqw, 1.15rem)',
-        lineHeight: '1.25',
+        fontSize: 'clamp(0.95rem, 4.5cqw, 1.3rem)',
+        lineHeight: '1.3',
         className: 'text-sm sm:text-base md:text-lg',
       };
     }
@@ -253,8 +253,7 @@ const NewsCard: React.FC<NewsCardProps> = ({ newsItem, index = 0, className = ''
               />
             </div>
           </div>
-
-          {/* Título: centrado, utilizando el ancho de la imagen, hasta 3 líneas */}
+          {/* Título: centrado, ancho de imagen, wrap libre sin truncar */}
           <div className="w-full text-center">
             <h3
               style={{
@@ -262,7 +261,7 @@ const NewsCard: React.FC<NewsCardProps> = ({ newsItem, index = 0, className = ''
                 lineHeight: typography.lineHeight
               }}
               className={cn(
-                "font-bold text-white tracking-normal drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)] group-hover:text-blue-200 transition-colors break-words text-center",
+                "font-bold text-white tracking-normal drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)] group-hover:text-blue-200 transition-colors break-words whitespace-normal text-center",
                 typography.className
               )}
             >
