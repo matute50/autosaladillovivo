@@ -253,7 +253,7 @@ const NewsCard: React.FC<NewsCardProps> = ({ newsItem, index = 0, className = ''
               />
             </div>
           </div>
-          {/* Título: centrado, ancho de imagen, wrap libre sin truncar */}
+          {/* Título: centrado, ancho de imagen, máximo 3 líneas */}
           <div className="w-full text-center">
             <h3
               style={{
@@ -261,7 +261,7 @@ const NewsCard: React.FC<NewsCardProps> = ({ newsItem, index = 0, className = ''
                 lineHeight: typography.lineHeight
               }}
               className={cn(
-                "font-bold text-white tracking-normal drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)] group-hover:text-blue-200 transition-colors break-words whitespace-normal text-center",
+                "font-bold text-white tracking-normal drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)] group-hover:text-blue-200 transition-colors break-words whitespace-normal text-center line-clamp-3",
                 typography.className
               )}
             >
