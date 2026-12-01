@@ -186,6 +186,15 @@ class AudioGeneratorAgent:
             clean = apply_audio_glossary(clean)
         except Exception:
             pass
+        # Validación editorial: repeticiones consecutivas, placeholders y espaciado.
+        # Se acepta el texto corregido con warnings; nunca se bloquea la síntesis.
+        try:
+            from utils.text_qa import check_locution_text
+            clean, qa_warnings = check_locution_text(clean)
+            if qa_warnings:
+                logger.warning(f"QA texto radial article_id={text!r}[:40]: {qa_warnings}")
+        except Exception:
+            pass
         return clean.strip()
 
     def next_voice(self) -> str:
