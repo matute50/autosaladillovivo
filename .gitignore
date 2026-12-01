@@ -13,6 +13,8 @@ data/weather_cache.json
 .DS_Store
 .env*
 !.env.example
+# file literally named "env" (holds credentials - keep out of VCS; .env* above does NOT match it)
+/env
 # env files (can opt-in for committing if needed)
 firebase-debug.log*
 .gemini/

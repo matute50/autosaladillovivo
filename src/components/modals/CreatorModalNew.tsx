@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Heart, Activity } from 'lucide-react';
 import Image from 'next/image';
+import Link from 'next/link';
 
 interface CreatorModalProps {
     isOpen: boolean;
@@ -51,25 +52,20 @@ const CreatorModalNew: React.FC<CreatorModalProps> = ({ isOpen, onClose }) => {
 
                         {/* Contenido */}
                         <div className="p-6 md:p-8">
-
                             {/* Imagen Header */}
                             <div className="flex justify-center mb-6">
                                 <div className="relative w-32 h-32 rounded-full overflow-hidden border-4 border-blue-100 dark:border-blue-900/30">
                                     <Image
-                                        src="/maraton.png"
+                                        src="/maraton.webp"
                                         alt="Matías Vidal Maratón"
                                         className="object-cover"
                                         fill
-                                        unoptimized
                                     />
                                 </div>
                             </div>
 
                             {/* Encabezado */}
                             <div className="flex flex-col items-center text-center mb-6">
-                                {/* <div className="w-16 h-16 bg-blue-100 dark:bg-blue-900/20 rounded-full flex items-center justify-center mb-3 text-blue-600 dark:text-blue-400">
-                                    <Code size={32} />
-                                </div> */}
                                 <h2 className="text-2xl font-bold text-gray-900 dark:text-white">
                                     Matías Vidal
                                 </h2>
@@ -110,7 +106,6 @@ const CreatorModalNew: React.FC<CreatorModalProps> = ({ isOpen, onClose }) => {
                                     </p>
                                 </div>
                             </div>
-
                         </div>
                     </motion.div>
                 </motion.div>

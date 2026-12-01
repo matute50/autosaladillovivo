@@ -6,12 +6,11 @@
 @tailwind components;
 @tailwind utilities;
 
-
-
+/* Century Gothic cargado como asset estático (garantiza el nombre 'Century Gothic'
+   usado en toda la CSS; localFont del layout solo precarga el archivo) */
 @font-face {
   font-family: 'Century Gothic';
-  src: url('/fonts/CenturyGothic.woff2') format('woff2'),
-    url('/fonts/CenturyGothic.woff') format('woff');
+  src: url('/fonts/CenturyGothic.woff2') format('woff2');
   font-weight: normal;
   font-style: normal;
   font-display: swap;
@@ -19,12 +18,15 @@
 
 @font-face {
   font-family: 'Century Gothic';
-  src: url('/fonts/CenturyGothic-Bold.woff2') format('woff2'),
-    url('/fonts/CenturyGothic-Bold.woff') format('woff');
+  src: url('/fonts/CenturyGothic-Bold.woff2') format('woff2');
   font-weight: bold;
   font-style: normal;
   font-display: swap;
 }
+
+
+
+
 
 
 @layer base {

@@ -1,9 +1,28 @@
 import React from "react";
+import localFont from "next/font/local";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import type { Metadata, Viewport } from "next";
 import "@/app/globals.css";
 import Script from 'next/script';
 import ClientLayoutWrapper from "./ClientLayoutWrapper";
+
+const centuryGothic = localFont({
+  src: [
+    {
+      path: "../../public/fonts/CenturyGothic-Bold.woff2",
+      weight: '400',
+      style: 'normal',
+    },
+    {
+      path: "../../public/fonts/CenturyGothic-Bold.woff2",
+      weight: '700',
+      style: 'normal',
+    },
+  ],
+  variable: '--font-century-gothic',
+  display: 'swap',
+  preload: true,
+});
 
 export const metadata: Metadata = {
   title: {
