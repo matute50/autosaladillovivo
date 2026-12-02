@@ -1,7 +1,12 @@
 """Tests de parsing del scraper de farmacia de turno (fixtures reales de las tres fuentes)."""
+import html
+import json
 import unittest
+from pathlib import Path
 
 from agents.farmacia_turno_agent import FarmaciaTurnoAgent
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 class ParseInfoTitleTests(unittest.TestCase):
@@ -18,6 +23,28 @@ class ParseInfoTitleTests(unittest.TestCase):
 
     def test_normaliza_nombre_sin_acentos_y_sin_prefijo_farmacia(self):
         self.assertEqual(FarmaciaTurnoAgent.normalize_nombre("  FARMACIA LIBERTAD "), "libertad")
+
+
+class ParseAhoraCalendarTests(unittest.TestCase):
+    def setUp(self):
+        posts = json.load(open(FIXTURES / "ahora_post.json", encoding="utf-8"))
+        self.content = html.unescape(posts[0]["content"]["rendered"])
+
+    def test_detecta_el_mes_declarado_en_el_contenido(self):
+        cal = FarmaciaTurnoAgent.parse_ahora_calendar(self.content)
+        self.assertEqual(cal["mes"], 12)
+        self.assertEqual(cal["anio"], 2026)
+
+    def test_indexa_los_items_por_dia_del_mes(self):
+        cal = FarmaciaTurnoAgent.parse_ahora_calendar(self.content)
+        dia2 = next(i for i in cal["items"] if i["dia"] == 2)
+        self.assertEqual(dia2["nombre"], "Libertad")
+        self.assertEqual(dia2["direccion"], "RIVADAVIA 3158")
+
+    def test_sin_calendario_devuelve_items_vacios(self):
+        cal = FarmaciaTurnoAgent.parse_ahora_calendar("<p>nota suelta</p>")
+        self.assertEqual(cal["items"], [])
+        self.assertIsNone(cal["mes"])
 
 
 if __name__ == "__main__":
