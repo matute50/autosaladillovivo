@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>DDL farmacia_turno - para el SQL Editor de Supabase</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #0f1115; color: #e8eaed; margin: 0; padding: 24px; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .aviso { background: #1d2430; border-left: 4px solid #34d399; padding: 12px 14px; margin: 14px 0 22px; font-size: 14px; line-height: 1.5; }
+  .bloque { margin-bottom: 26px; }
+  .cabecera { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .cabecera h2 { font-size: 15px; margin: 0; }
+  button { background: #34d399; color: #06231a; border: 0; border-radius: 6px; padding: 7px 12px; font-size: 13px; cursor: pointer; }
+  button.sec { background: #3b4351; color: #e8eaed; }
+  textarea { width: 100%; min-height: 150px; background: #161a21; color: #d8dee9; border: 1px solid #2a3140; border-radius: 8px; padding: 12px; font-family: ui-monospace, monospace; font-size: 13px; line-height: 1.5; user-select: all; }
+  code { background: #161a21; padding: 2px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+  <h1>Tabla <code>farmacia_turno</code> - Saladillo Vivo</h1>
+  <div class="aviso">
+    Abrí <code>https://supabase.com/dashboard/project/otwvfihzaznyjvjtkvvd/sql/new</code> y pegá
+    <strong>un bloque a la vez</strong>, esperando que cada uno termine bien antes del siguiente.
+    El SQL Editor revierte <strong>todo</strong> el lote si una sola sentencia falla, así que no pegues los tres juntos.
+    Los tres bloques son idempotentes: si uno falla podés volver a pegarlo sin romper lo creado.
+  </div>
+
+  <div class="bloque">
+    <div class="cabecera">
+      <h2>Bloque 1 - crear la tabla</h2>
+      <button onclick="copiar('b1', this)">Copiar</button>
+      <button class="sec" onclick="sel('b1')">Seleccionar todo</button>
+    </div>
+    <textarea id="b1" readonly rows="13">CREATE TABLE IF NOT EXISTS public.farmacia_turno (
+  fecha date NOT NULL,
+  nombre text,
+  direccion text,
+  telefono text,
+  fuente text NOT NULL DEFAULT 'desconocida',
+  fuentes text[] NOT NULL DEFAULT ARRAY[]::text[],
+  discrepancia jsonb,
+  stale boolean NOT NULL DEFAULT false,
+  actualizado_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT farmacia_turno_pkey PRIMARY KEY (fecha)
+);</textarea>
+  </div>
+
+  <div class="bloque">
+    <div class="cabecera">
+      <h2>Bloque 2 - activar RLS</h2>
+      <button onclick="copiar('b2', this)">Copiar</button>
+      <button class="sec" onclick="sel('b2')">Seleccionar todo</button>
+    </div>
+    <textarea id="b2" readonly rows="3">ALTER TABLE public.farmacia_turno ENABLE ROW LEVEL SECURITY;</textarea>
+  </div>
+
+  <div class="bloque">
+    <div class="cabecera">
+      <h2>Bloque 3 - policy de lectura pública</h2>
+      <button onclick="copiar('b3', this)">Copiar</button>
+      <button class="sec" onclick="sel('b3')">Seleccionar todo</button>
+    </div>
+    <textarea id="b3" readonly rows="16">DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename = 'farmacia_turno'
+      AND policyname = 'farmacia_turno_select_public'
+  ) THEN
+    CREATE POLICY "farmacia_turno_select_public"
+      ON public.farmacia_turno
+      FOR SELECT
+      USING (true);
+  END IF;
+END
+$$;</textarea>
+  </div>
+
+<script>
+function copiar(id, btn) {
+  const t = document.getElementById(id);
+  t.select();
+  document.execCommand('copy');
+  const anterior = btn.textContent;
+  btn.textContent = 'Copiado';
+  setTimeout(() => { btn.textContent = anterior; }, 1400);
+}
+function sel(id) { const t = document.getElementById(id); t.select(); }
+</script>
+</body>
+</html>
