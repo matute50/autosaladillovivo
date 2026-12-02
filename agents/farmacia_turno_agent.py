@@ -4,10 +4,60 @@ Lee las fuentes locales, valida cual cubre el dia de hoy y publica una fila por 
 en la tabla Supabase `farmacia_turno`.
 """
 import html as html_module
+import json
+import os
 import re
+import sys
+import time
 import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
+
+import requests
+
+URL_INFOSALADILLO = ("https://infosaladillo.com.ar/wp-json/wp/v2/posts"
+                     "?categories=41&per_page=6&orderby=date&order=desc")
+URL_AHORA = ("https://ahorasaladillo-diariodigital.com.ar/wp-json/wp/v2/posts"
+             "?search=farmacias%20de%20turno&per_page=3&orderby=date&order=desc")
+URL_ABC = "https://www.abcsaladillo.com.ar/farmacias-de-turno/"
+USER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+# A las 08:00 InfoSaladillo publica la nota del dia; con 6 h de antiguedad maxima
+# la pipeline de la manana siempre termina de refrescar el dato.
+MAX_ANTIGUEDAD_HORAS = 6
+
+
+def load_env_credentials():
+    """URL + clave de Supabase desde el entorno o .env (prefiere la service role).
+
+    La service role hace falta para ESCRIBIR: la tabla tiene RLS y solo expone
+    SELECT publico. La clave nunca se imprime.
+    """
+    env = {}
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for filename in (".env.local", ".env"):
+        filepath = os.path.join(base_dir, filename)
+        if os.path.exists(filepath):
+            try:
+                with open(filepath, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line and not line.startswith("#") and "=" in line:
+                            k, v = line.split("=", 1)
+                            k, v = k.strip(), v.strip().strip("'\"")
+                            if k not in env:
+                                env[k] = v
+            except OSError:
+                pass
+    for k, v in os.environ.items():
+        env[k] = v
+
+    supabase_url = env.get("NEXT_PUBLIC_SUPABASE_URL") or env.get("SUPABASE_URL")
+    supabase_url = (supabase_url or "https://otwvfihzaznyjvjtkvvd.supabase.co").rstrip("/")
+    supabase_key = (env.get("SUPABASE_SERVICE_ROLE_KEY") or env.get("SUPABASE_KEY")
+                    or env.get("NEXT_PUBLIC_SUPABASE_ANON_KEY"))
+    return supabase_url, supabase_key
+
 
 
 class FarmaciaTurnoAgent:
@@ -216,6 +266,131 @@ class FarmaciaTurnoAgent:
         # 4) Nadie cubre el dia: nunca se inventa una farmacia.
         return resultado
 
+    # ------------------------------------------------------------------ red
+
+    def _request(self, method: str, url: str, payload=None, params=None, timeout: int = 25):
+        """GET/POST con reintentos cortos. Devuelve (status, json_or_text)."""
+        last = (0, "")
+        for intento in range(3):
+            try:
+                headers = {"User-Agent": USER_AGENT, "Accept": "application/json, text/html"}
+                if "/rest/v1/" in url:
+                    # Supabase pide apikey + Bearer en toda llamada REST.
+                    _, supabase_key = load_env_credentials()
+                    headers["apikey"] = supabase_key or ""
+                    headers["Authorization"] = f"Bearer {supabase_key or ''}"
+                if params and "on_conflict" in params:
+                    # PostgREST solo reemplaza la fila existente si pedimos merge-duplicates.
+                    headers["Prefer"] = "resolution=merge-duplicates"
+                resp = requests.request(
+                    method, url, params=params, json=payload, timeout=timeout, headers=headers)
+                try:
+                    body = resp.json()
+                except ValueError:
+                    body = resp.text
+                if resp.status_code < 400:
+                    return resp.status_code, body
+                last = (resp.status_code, body)
+            except requests.RequestException as exc:
+                last = (0, repr(exc))
+            time.sleep(2 * (intento + 1))
+        return last
+
+    def scrape(self, hoy: datetime) -> dict:
+        """Lee las tres fuentes vivas y devuelve la fila resuelta para `hoy`."""
+        status_info, info_posts = self._request("GET", URL_INFOSALADILLO)
+        if status_info >= 400 or not isinstance(info_posts, list):
+            print(f"[farmacia] InfoSaladillo no respondio (HTTP {status_info})")
+            info_posts = []
+
+        status_ahora, ahora_posts = self._request("GET", URL_AHORA)
+        ahora_content, ahora_date = "", ""
+        if status_ahora < 400 and isinstance(ahora_posts, list) and ahora_posts:
+            ahora_content = ahora_posts[0].get("content", {}).get("rendered", "")
+            ahora_date = ahora_posts[0].get("date", "")
+        else:
+            print(f"[farmacia] Ahora Saladillo no respondio (HTTP {status_ahora})")
+
+        status_abc, abc_html = self._request("GET", URL_ABC)
+        if status_abc >= 400 or not isinstance(abc_html, str):
+            print(f"[farmacia] ABC Saladillo no respondio (HTTP {status_abc})")
+            abc_html = ""
+
+        return self.resolve(info_posts, ahora_content, abc_html, ahora_date, hoy)
+
+    # ------------------------------------------------------------ supabase
+
+    def save(self, record: dict) -> bool:
+        """Upsert de la fila del dia (PK `fecha`) usando la service role."""
+        supabase_url, supabase_key = load_env_credentials()
+        if not supabase_key:
+            print("[farmacia] faltan credenciales de Supabase, no se guarda")
+            return False
+        payload = {
+            "fecha": record["fecha"],
+            "nombre": record.get("nombre"),
+            "direccion": record.get("direccion"),
+            "telefono": record.get("telefono"),
+            "fuente": record.get("fuente") or "desconocida",
+            "fuentes": record.get("fuentes") or [],
+            "discrepancia": record.get("discrepancia"),
+            "stale": bool(record.get("stale")),
+        }
+        status, body = self._request(
+            "POST", f"{supabase_url}/rest/v1/farmacia_turno",
+            payload=payload, params={"on_conflict": "fecha"})
+        if status >= 400:
+            print(f"[farmacia] upsert rechazado (HTTP {status}): {str(body)[:300]}")
+            return False
+        return True
+
+    def needs_refresh(self, hoy: datetime) -> bool:
+        """True si la fila de hoy falta, esta vicia (>6 h) o marca stale."""
+        supabase_url, supabase_key = load_env_credentials()
+        if not supabase_key:
+            return True
+        fecha = hoy.astimezone(FarmaciaTurnoAgent._TZ_AR).date() if hoy.tzinfo else hoy.date()
+        status, rows = self._request(
+            "GET", f"{supabase_url}/rest/v1/farmacia_turno",
+            params={"select": "fecha,actualizado_at,stale", "fecha": f"eq.{fecha.isoformat()}",
+                    "limit": 1})
+        if status >= 400 or not isinstance(rows, list) or not rows:
+            return True
+        fila = rows[0]
+        if fila.get("stale"):
+            return True
+        try:
+            actualizado = datetime.fromisoformat(fila["actualizado_at"].replace("Z", "+00:00"))
+        except (KeyError, ValueError, AttributeError):
+            return True
+        return datetime.now(timezone.utc) - actualizado > timedelta(hours=MAX_ANTIGUEDAD_HORAS)
+
+    # ------------------------------------------------------------------- run
+
+    def run(self, force: bool = False, dry_run: bool = False) -> int:
+        """0 = guardado/ok, 1 = fallo. Nunca lanza: lo llama la pipeline como paso aparte."""
+        ahora = datetime.now(timezone.utc)
+        fecha_hoy = FarmaciaTurnoAgent.arg_today(ahora)
+        if not force and not self.needs_refresh(ahora):
+            print(f"[farmacia] {fecha_hoy} ya esta cargada y fresca, no hace falta refrescar")
+            return 0
+
+        registro = self.scrape(ahora)
+        if registro.get("fecha") is None:
+            # Nadie cubre el dia: se guarda la fila stale para que la UI avise,
+            # nunca se muestra una farmacia vieja como si fuera la de hoy.
+            registro["fecha"] = fecha_hoy.isoformat()
+            registro["stale"] = True
+
+        print(f"[farmacia] {registro['fecha']} -> {registro['nombre']} "
+              f"(fuente={registro['fuente']}, respaldo={registro['fuentes']}, "
+              f"discrepancia={registro['discrepancia']}, stale={registro['stale']})")
+        if dry_run:
+            print("[farmacia] dry-run: no escribo en Supabase")
+            return 0
+        return 0 if self.save(registro) else 1
+
+
     @staticmethod
     def parse_info_title(title: str) -> Optional[dict]:
         """Titulo de la nota diaria de InfoSaladillo -> {'nombre','direccion','telefono'}.
@@ -246,3 +421,8 @@ class FarmaciaTurnoAgent:
             return None
 
         return {"nombre": partes[0], "direccion": direccion, "telefono": telefono}
+
+
+if __name__ == "__main__":
+    argv = sys.argv[1:]
+    sys.exit(FarmaciaTurnoAgent().run(force="--force" in argv, dry_run="--dry-run" in argv))
