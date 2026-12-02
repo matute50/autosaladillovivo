@@ -20,6 +20,7 @@ from utils.text_qa import (
     deduplicate_consecutive_words,
     detect_placeholders,
     fix_spacing_after_punctuation,
+    strip_institutional_abbreviations,
 )
 
 
@@ -104,3 +105,81 @@ class TestCheckLocutionText:
         text, warns = check_locution_text("El municipio confirma horario de atención.")
         assert "El municipio confirma horario de atención." == text
         assert warns == []
+
+
+class TestStripInstitutionalAbbreviations:
+    """Regla editorial: cuando aparece el nombre completo de una institución
+    seguido de su abreviatura entre paréntesis, la abreviatura se elimina por
+    completo; se usa únicamente el nombre completo."""
+
+    def test_universidad_de_buenos_aires_uba(self):
+        text, warns = strip_institutional_abbreviations(
+            "La Universidad de Buenos Aires (UBA) anunció becas."
+        )
+        assert text == "La Universidad de Buenos Aires anunció becas."
+        assert len(warns) >= 1  # debe loggear la eliminación
+
+    def test_honorable_concejo_deliberante_hcd(self):
+        text, _ = strip_institutional_abbreviations(
+            "El Honorable Concejo Deliberante (HCD) sesionó hoy."
+        )
+        assert text == "El Honorable Concejo Deliberante sesionó hoy."
+        assert "(HCD)" not in text
+
+    def test_cooperativa_electrica_ces(self):
+        text, _ = strip_institutional_abbreviations(
+            "La Cooperativa Eléctrica de Saladillo (CES) informó cortes."
+        )
+        assert text == "La Cooperativa Eléctrica de Saladillo informó cortes."
+
+    def test_isfd(self):
+        text, _ = strip_institutional_abbreviations(
+            "El Instituto Superior de Formación Docente (ISFD) abrió inscripciones."
+        )
+        assert text == "El Instituto Superior de Formación Docente abrió inscripciones."
+
+    def test_sin_parentesis_no_toca(self):
+        text, warns = strip_institutional_abbreviations(
+            "La UBA anunció becas en Saladillo."
+        )
+        # No hay nombre completo + abreviatura → no se hace nada
+        assert text == "La UBA anunció becas en Saladillo."
+        assert warns == []
+
+    def test_parentesis_con_palabras_mixtas_no_es_abreviatura(self):
+        # "(en rojo)" no es abreviatura → no se toca
+        text, _ = strip_institutional_abbreviations(
+            "El semáforo (en rojo) genera dudas."
+        )
+        assert text == "El semáforo (en rojo) genera dudas."
+
+    def test_parentesis_con_numeros_no_es_abreviatura(self):
+        # "(2024)" no es abreviatura → no se toca
+        text, _ = strip_institutional_abbreviations(
+            "El presupuesto (2024) fue aprobado."
+        )
+        assert text == "El presupuesto (2024) fue aprobado."
+
+    def test_abreviatura_de_una_letra_no_es_target(self):
+        # "(X)" de una sola letra no se elimina (muy corto, podría ser válido)
+        text, _ = strip_institutional_abbreviations(
+            "La Región X no aplica."
+        )
+        assert text == "La Región X no aplica."
+
+    def test_multiples_instituciones_en_el_mismo_texto(self):
+        text, _ = strip_institutional_abbreviations(
+            "La Universidad de Buenos Aires (UBA) y el Honorable Concejo Deliberante (HCD) firmaron un acta."
+        )
+        assert "(UBA)" not in text
+        assert "(HCD)" not in text
+        assert "Universidad de Buenos Aires" in text
+        assert "Honorable Concejo Deliberante" in text
+
+    def test_check_locution_aplica_strip_de_abreviaturas(self):
+        text, warns = check_locution_text(
+            "La Universidad de Buenos Aires (UBA) y el ISFD firmaron un acuerdo."
+        )
+        assert "(UBA)" not in text
+        # ISFD suelto sin nombre completo no se toca
+        assert "ISFD" in text

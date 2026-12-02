@@ -10,7 +10,8 @@
     "saladillense": "saladillense",
     "UNION APEADERRO": "Unión Apeadero",
     "apeadero": "Apeadero",
-    "Cooperativa Electrica de Saladillo": "Cooperativa Eléctrica de Saladillo"
+    "Cooperativa Electrica de Saladillo": "Cooperativa Eléctrica de Saladillo",
+    "isfd": "ISFD"
   },
   "audio": {
     "PBA": "Provincia de Buenos Aires",
@@ -39,7 +40,8 @@
     "Dellatorre": "deyatorre",
     "dellatorre": "deyatorre",
     "UBA": "Universidad de Buenos Aires",
-    "FRS": "Frigorífico Regional Saladillo"
+    "FRS": "Frigorífico Regional Saladillo",
+    "ISFD": "Instituto Superior de Formación Docente"
   },
   "ambos": {
     "Saladillo vivo": "Saladillo Vivo",

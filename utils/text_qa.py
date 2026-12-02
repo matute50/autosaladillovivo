@@ -15,6 +15,20 @@ from typing import List, Tuple
 logger = logging.getLogger(__name__)
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Regla editorial: nombre completo + (SIGLA) → usar solo el nombre completo
+# ─────────────────────────────────────────────────────────────────────────────
+# Coincide con: 2 o más palabras (nombre de institución) seguidas de espacio
+# opcional y una abreviatura de 2-6 letras mayúsculas entre paréntesis.
+#   Ej: "Universidad de Buenos Aires (UBA)" → "Universidad de Buenos Aires"
+#   No coincide: "(2024)" (números), "(en rojo)" (minúsculas), "(X)" (1 letra)
+_INSTITUTIONAL_ABBREV_RE = re.compile(
+    r'(?<=[a-záéíóúñ])'          # preceded by a lowercase/accented word end
+    r'\s*\('                      # optional space + open paren
+    r'[A-Z]{2,6}'                 # abbreviation: 2–6 capital letters only
+    r'\)'                         # close paren
+)
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Reglas automáticas
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -78,6 +92,45 @@ def detect_placeholders(text: str) -> List[str]:
     return hits
 
 
+def strip_institutional_abbreviations(text: str) -> Tuple[str, List[str]]:
+    """Elimina abreviaturas institucionales entre paréntesis que aparecen
+    inmediatamente después del nombre completo de la institución.
+
+    Regla editorial (usuario 2026-12-02): cuando el texto menciona el nombre
+    completo y luego su sigla —"Universidad de Buenos Aires (UBA)"— se usa
+    ÚNICAMENTE el nombre completo; la sigla se borra.
+
+    Coincide: nombre con minúsculas/tildes + (SIGLA) donde SIGLA = 2–6 letras
+    mayúsculas. No coincide con "(2024)", "(en rojo)", ni siglas sueltas sin
+    nombre completo previo.
+
+    Retorna ``(texto_corregido, warnings)``.
+    """
+    if not text:
+        return text, []
+
+    warnings: List[str] = []
+    matches = list(_INSTITUTIONAL_ABBREV_RE.finditer(text))
+    if not matches:
+        return text, []
+
+    for m in matches:
+        warnings.append(
+            f"abreviatura institucional eliminada: «{m.group(0).strip()}» "
+            f"(se usa solo el nombre completo)"
+        )
+
+    cleaned = _INSTITUTIONAL_ABBREV_RE.sub('', text)
+    # Limpiar espacios dobles que pudo dejar la eliminación
+    cleaned = re.sub(r'  +', ' ', cleaned).strip()
+
+    if matches:
+        logger.warning(
+            f"text_qa: {len(matches)} abreviatura(s) institucional(es) eliminada(s)"
+        )
+    return cleaned, warnings
+
+
 def check_locution_text(text: str) -> Tuple[str, List[str]]:
     """Valida y corrige texto radial; retorna ``(texto_corregido, warnings)``.
 
@@ -89,6 +142,11 @@ def check_locution_text(text: str) -> Tuple[str, List[str]]:
         return "", []
 
     warnings: List[str] = []
+
+    # 0) Abreviaturas institucionales: nombre completo + (SIGLA) → solo nombre
+    before0 = text
+    text, abbr_warns = strip_institutional_abbreviations(text)
+    warnings.extend(abbr_warns)
 
     # 1) Duplicados consecutivos
     before = text
