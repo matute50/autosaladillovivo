@@ -255,7 +255,7 @@ def _estructura_y_respiracion(texto: str, final_pause: bool = True) -> str:
                 acum += len(partes[i].split())
                 if abs(acum - total / 2) < mejor_dist:
                     mejor_dist, mejor = abs(acum - total / 2), i
-            first = partes[:mejor + 1][0]
+            first = ", ".join(partes[:mejor + 1])
             rest = ", ".join(partes[mejor + 1:])
             return _split_recursive(first, budget - 1) + _split_recursive(rest, budget - 1)
         palabras = s.split()

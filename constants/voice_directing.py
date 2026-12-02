@@ -21,6 +21,7 @@ Este módulo es la única fuente de verdad: lo consumen el redactor de libretos
 (agents/ai_rewriter_agent.py), el normalizador (utils/tts_normalizer.py) y el
 cliente TTS (utils/gemini_tts_rotator.py).
 """
+import re
 
 # ─────────────────────────────────────────────────────────────────────────────
 # NIVEL 1 — CASTING PERSISTENTE
@@ -132,10 +133,19 @@ STYLE_FORBIDDEN_WORDS = (
 # ─────────────────────────────────────────────────────────────────────────────
 
 # ÚNICAMENTE estas etiquetas, SIEMPRE en inglés, máximo 2 por noticia
+# Nota: <medium pause> no está documentado por Google; los tests lo descartan.
+# Solo <short pause> y <long pause> tienen efecto medido en el modelo 3.8.
 ALLOWED_VOCAL_TAGS = (
-    "short pause", "long pause", "breath", "exhales", "sigh", "chuckle", "gasp",
+    "short pause", "long pause",
+    "breath", "gasp", "sigh", "chuckle", "laugh", "throat-clearing", "yawn", "tsk", "exhales",
 )
 MAX_VOCAL_TAGS_PER_NEWS = 2
+
+# Regex para identificar markup NO vocal (SSML / Edge TTS) que SÍ debe borrarse
+# de build_gemini_prompt porque viajaría leído literalmente como texto.
+NON_TAG_XML_RE = re.compile(
+    r"</?(?:prosody|break|emphasis|speak|voice|pitch|speed)\b[^>]*/?>"
+)
 
 # Etiquetas en español / inválidas que el normalizador descarta
 VOCAL_TAG_TRANSLATIONS = {

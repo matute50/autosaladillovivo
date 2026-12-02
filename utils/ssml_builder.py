@@ -119,9 +119,46 @@ def build_gemini_prompt(text: str) -> str:
     Gemini 3.8 NO interpreta SSML: si le mandás <prosody>/<break>, la marca viaja
     como texto. Acá va el tag tonal de SOUL.md + la reescritura fonética rioplatense,
     sin ninguna etiqueta angular. La dirección de ritmo/actitud se envía aparte en
-    speech_metadata.style (constants/voice_directing.py)."""
-    processed = apply_rioplatense_phonetics(text or "")
-    processed = re.sub(r"<[^>]+>", " ", processed)      # si llega SSML de otro paso, se limpia
+    speech_metadata.style (constants/voice_directing.py).
+
+    Nota (2026-12-02): los tags vocales del whitelist (short/long pause, breath, etc.)
+    se PRESERVAN porque Gemini 3.8 sí los entiende; solo se borra el markup Edge/SSML
+    que no sería interpretado y viajaría leído literalmente.
+
+    Orden crítico:
+      1. borrar SSML conocido antes de la fonética (NON_TAG_XML_RE)
+      2. proteger tags whitelisted con placeholders antes de apply_rioplatense_phonetics
+         (phonetics convierte 's'→'hs' y rompería <short pause>→<hshort pause>)
+      3. aplicar fonética
+      4. restaurar tags whitelisted
+      5. limpiar cualquier <...> residual (SSML ya deformado por phonetics previas,
+         <hspeak>, <emphasihs>, etc.)
+    """
+    from constants.voice_directing import ALLOWED_VOCAL_TAGS, NON_TAG_XML_RE  # noqa: local import
+    processed = text or ""
+    # 1. borrar markup SSML / Edge conocido ANTES de la fonética
+    processed = NON_TAG_XML_RE.sub(" ", processed)
+    # 2. proteger tags whitelisted antes de la fonética
+    placeholders: dict = {}
+    def _protect(m: re.Match) -> str:
+        key = f"__VTAG{len(placeholders)}__"
+        placeholders[key] = m.group(0)
+        return key
+    _vocal_re = re.compile(
+        r"<(?:" + "|".join(ALLOWED_VOCAL_TAGS) + r")>",
+        flags=re.IGNORECASE,
+    )
+    processed = _vocal_re.sub(_protect, processed)
+    # 3. aplicar fonética rioplatense sobre el texto sin tags angulares protegidos
+    processed = apply_rioplatense_phonetics(processed)
+    # 4. restaurar tags whitelisted en su forma original
+    for key, tag in placeholders.items():
+        processed = processed.replace(key, tag)
+    # 5. limpiar cualquier <...> residual NO whitelisted (SSML ya deformado por fonética previa)
+    _strip_non_vocal = re.compile(
+        r"<(?!" + "|".join(re.escape(t) for t in ALLOWED_VOCAL_TAGS) + r")[^>]*>"
+    )
+    processed = _strip_non_vocal.sub(" ", processed)
     processed = re.sub(r"\s+", " ", processed).strip()
     if not processed:
         return ""
