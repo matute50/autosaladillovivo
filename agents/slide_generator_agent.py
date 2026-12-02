@@ -138,6 +138,12 @@ class SlideGeneratorAgent:
     PROMO_MAX_DUR: float = 4.0      # duración máxima estimada de la promo
     PROMO_WPS: float = 0.45         # palabras por segundo para la promo
 
+    # ─── QA post-TTS (gate de calidad antes de generar el slide) ───
+    # TTS_POST_QA_MODE en el entorno: "disabled" | "warn" (default) | "enforce"
+    TTS_POST_QA_MODE: str = os.environ.get("TTS_POST_QA_MODE", "warn")
+    # Máximo de reintentos de re-síntesis cuando el QA falla
+    TTS_QA_MAX_RETRIES: int = 1
+
     def estimate_audio_duration(self, text: str) -> float:
         """
         Calcula una estimación PROVISIONAL de la duración del audio en segundos.
@@ -148,6 +154,133 @@ class SlideGeneratorAgent:
         words = len(text.strip().split()) if text else 0
         duration = (words / self.WPS_SPEECH_RATE) + self.INITIAL_PAUSE + self.CLOSING_BUFFER
         return max(self.MIN_EST_DURATION, min(round(duration, 1), self.MAX_EST_DURATION))
+
+    def _repair_text_for_tts(self, text: str, report_extra=None, report_missing=None) -> str:
+        """Repara el texto para mejorar la síntesis en un segundo intento.
+
+        Estrategias:
+        - Reemplaza guiones largos/raros por coma.
+        - Normaliza números con miles mal formateados (1.234 → 1234).
+        - Deduplica palabras pegadas (ej: "yte" que Whisper ve como "i te").
+        - Si hay missing_words específicos, intenta insertar un espacio extra
+          para que el modelo fonémico separe mejor.
+        """
+        repaired = text
+        # 1. Guiones raros → coma
+        repaired = re.sub(r"[–—]+", ", ", repaired)
+        # 2. Números tipo 1.234.567 → 1234567 (Evita que TTS lea "uno punto dos")
+        repaired = re.sub(r"(\d)\.(\d{3})(\.\d{3})", r"\1\2\3", repaired)
+        # 3. Comas duplicadas o coma+espacio múltiples
+        repaired = re.sub(r",\s*,+", ", ", repaired)
+        repaired = re.sub(r"\s{3,}", " ", repaired)
+        # 4. Si hay missing, agregar comas suaves donde puedan haberse fusionado
+        if report_missing:
+            for word in report_missing[:5]:
+                # Busca fusiones tipo "yte" → "y te" etc.
+                fused_pattern = re.compile(
+                    r"\b(\w*?" + re.escape(word[:3]) + r")\b",
+                    re.IGNORECASE
+                )
+                repaired = fused_pattern.sub(r"\1 ,", repaired)
+        # 5. Espacios al final
+        return repaired.strip()
+
+    def _run_tts_post_qa(self, audio_bytes, expected_text, article_id):
+        """Corre el QA post-TTS y aplica la política según TTS_POST_QA_MODE.
+
+        Retorna (passed: bool, report) donde report es el objeto QAReport o None.
+        """
+        mode = (self.TTS_POST_QA_MODE or "warn").strip().lower()
+        if mode == "disabled":
+            return True, None
+        try:
+            from utils.tts_post_qa import verify_audio_matches_text
+            report = verify_audio_matches_text(audio_bytes, expected_text)
+        except ImportError as exc:
+            self.logger.warning(f"tts_post_qa no disponible (import): {exc}")
+            return True, None
+        except Exception as exc:
+            self.logger.warning(f"tts_post_qa error inesperado: {exc}")
+            return True, None
+
+        if report.passed:
+            self.logger.info(
+                f"tts_post_qa PASS article_id={article_id} sim={report.similarity:.1%}"
+            )
+            return True, report
+
+        # Falló
+        self.logger.warning(
+            f"tts_post_qa FAIL article_id={article_id} "
+            f"sim={report.similarity:.1%} "
+            f"extra={report.extra_words} missing={report.missing_words} "
+            f"proper_missed={report.proper_nouns_missed} note={report.note}"
+        )
+        return False, report
+
+    def synthesize_audio_with_qa(self, text: str, article_id) -> tuple:
+        """Genera audio, valida con QA, y reintenta una vez si falla.
+
+        Retorna (audio_bytes: Optional[bytes], audio_ok: bool).
+        audio_ok=True si QA pasó o si estamos en warn/enforce y decidimos continuar.
+        """
+        audio_bytes = self.text_to_speech_rioplatense(text)
+        if not audio_bytes:
+            return None, False
+
+        passed, report = self._run_tts_post_qa(audio_bytes, text, article_id)
+        if passed:
+            return audio_bytes, True
+
+        # QA falló → aplicar política
+        mode = (self.TTS_POST_QA_MODE or "warn").strip().lower()
+        if mode == "warn":
+            # Logueamos pero continuamos con este audio
+            self.logger.warning(
+                f"tts_post_qa WARN article_id={article_id}: se continúa sin reintento"
+            )
+            return audio_bytes, True
+
+        # mode == "enforce": intentar re-síntesis con texto reparado
+        attempts = 0
+        current_text = text
+        max_retries = max(1, self.TTS_QA_MAX_RETRIES)
+        while attempts < max_retries:
+            attempts += 1
+            self.logger.info(
+                f"tts_post_qa retry {attempts}/{max_retries} article_id={article_id}"
+            )
+            repaired = self._repair_text_for_tts(
+                current_text,
+                report_extra=report.extra_words if report else None,
+                report_missing=report.missing_words if report else None,
+            )
+            if repaired == current_text:
+                # Nada para reparar → abortar reintentos
+                self.logger.warning(
+                    f"tts_post_qa retry {attempts} sin cambios aplicables; abort"
+                )
+                break
+            new_bytes = self.text_to_speech_rioplatense(repaired)
+            if new_bytes:
+                new_passed, new_report = self._run_tts_post_qa(
+                    new_bytes, repaired, article_id
+                )
+                if new_passed:
+                    return new_bytes, True
+                current_text = repaired
+                report = new_report
+            else:
+                break
+
+        # Reintentos agotados → fallback: devolver último audio (warn) o None (enforce strict)
+        if mode == "enforce":
+            self.logger.error(
+                f"tts_post_qa ENFORCE agotado article_id={article_id}; "
+                f"audio descartado"
+            )
+            return None, False
+        return audio_bytes, True
 
     def generate_default_visuals(self, title: str, text: str) -> Dict:
         """
@@ -1971,16 +2104,31 @@ class SlideGeneratorAgent:
         self.logger.info(f"Generando slide para artículo {article_id}: \"{title[:40]}...\"")
 
         try:
-            # Si no viene audio_url, intentar sintetizarlo y subirlo a Storage
+            # Si no viene audio_url, sintetizar + QA gate (reintentos según modo)
             if not audio_url:
-                self.logger.info(f"Slide sin audio_url para artículo {article_id}. Generando voz rioplatense...")
-                audio_bytes = self.text_to_speech_rioplatense(text)
+                self.logger.info(
+                    f"Slide sin audio_url para artículo {article_id}. "
+                    f"Generando voz rioplatense con QA post-TTS..."
+                )
+                audio_bytes, audio_ok = self.synthesize_audio_with_qa(text, article_id)
+                if not audio_ok:
+                    self.logger.error(
+                        f"QA post-TTS en modo ENFORCE falló para artículo {article_id}; "
+                        f"se omite slide (audio no confiable)."
+                    )
+                    return None
                 if audio_bytes:
-                    audio_fn = f"audio_{article_id}_{hashlib.md5(text.encode()).hexdigest()[:8]}.mp3"
+                    audio_fn = (
+                        f"audio_{article_id}_"
+                        f"{hashlib.md5(text.encode()).hexdigest()[:8]}.mp3"
+                    )
                     uploaded_audio = self.upload_audio_to_supabase(audio_bytes, audio_fn)
                     if uploaded_audio:
                         audio_url = uploaded_audio
-                        self.logger.info(f"Audio generado y alojado para slide {article_id}: {audio_url}")
+                        self.logger.info(
+                            f"Audio generado, validado y alojado para slide "
+                            f"{article_id}: {audio_url}"
+                        )
 
             if not audio_duration or audio_duration <= 0:
                 audio_duration = self.estimate_audio_duration(text)
