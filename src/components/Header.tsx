@@ -15,6 +15,11 @@ const WeatherWidget = dynamic(() => import('@/components/ui/WeatherWidget'), {
   loading: () => <div className="w-[100px] h-8 bg-black/5 dark:bg-white/5 rounded-md animate-pulse"></div>,
   ssr: false
 });
+
+const FarmaciaWidget = dynamic(() => import('@/components/ui/FarmaciaWidget'), {
+  loading: () => <div className="w-10 h-10 bg-black/5 dark:bg-white/5 rounded-md animate-pulse"></div>,
+  ssr: false
+});
 import { useNotifications } from '@/hooks/useNotifications';
 import { Bell } from 'lucide-react';
 
@@ -222,6 +227,9 @@ const Header = () => {
 
           {/* 4. Widget Clima */}
           <WeatherWidget />
+
+          {/* 4b. Cruz verde: farmacia de turno */}
+          <FarmaciaWidget />
 
           {/* 5. Caja de Búsqueda */}
           <SearchBar />

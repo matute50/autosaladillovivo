@@ -27,7 +27,7 @@ const SearchBar = () => {
   return (
     <form
       onSubmit={handleSubmit}
-      className="relative flex items-center w-full max-w-[200px] sm:max-w-[300px]"
+      className="relative flex items-center w-full max-w-[120px] sm:max-w-[180px]"
     >
       <input
         type="text"
