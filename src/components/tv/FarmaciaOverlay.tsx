@@ -40,7 +40,17 @@ const FarmaciaOverlay = () => {
     // El telefono llega con espacios y guiones: el enlace tel: va normalizado.
     const telEnlace = (telefono: string) => `tel:${telefono.replace(/[\s()]/g, '')}`;
 
-    const sinDato = !farmacia || farmacia.stale || !farmacia.nombre;
+    // "Hoy" en la zona horaria local, no en UTC.
+    const esHoyLocal = (fecha: string) => {
+        const [year, month, day] = fecha.split('-').map(Number);
+        const hoy = new Date();
+        return year === hoy.getFullYear() && month === hoy.getMonth() + 1 && day === hoy.getDate();
+    };
+
+    // Dato vigente = fila del dia de hoy, resuelta y con nombre. Una fila de otro dia
+    // (pipeline caido) JAMAS se muestra como si fuera la farmacia de hoy.
+    const datoDeHoy = !!farmacia && !!farmacia.nombre && !farmacia.stale && esHoyLocal(farmacia.fecha);
+    const hayDatoViejo = !datoDeHoy && !!farmacia?.nombre;
     const enDesacuerdo = !!farmacia?.discrepancia && Object.keys(farmacia.discrepancia).length > 0;
 
     return (
@@ -96,7 +106,7 @@ const FarmaciaOverlay = () => {
                                 </span>
                             )}
 
-                            {farmacia?.nombre && (
+                            {datoDeHoy && farmacia && (
                                 <motion.div
                                     initial={{ opacity: 0, scale: 0.95 }}
                                     animate={{ opacity: 1, scale: 1 }}
@@ -115,7 +125,7 @@ const FarmaciaOverlay = () => {
                             )}
 
                             <div className="flex flex-col gap-2 items-center">
-                                {farmacia?.direccion && (
+                                {datoDeHoy && farmacia?.direccion && (
                                     <div className={cn("flex items-center gap-2 text-base md:text-lg font-semibold",
                                         isDarkTheme ? "text-gray-200" : "text-gray-800")}>
                                         <MapPin size={20} className="text-emerald-400 flex-shrink-0" />
@@ -123,7 +133,7 @@ const FarmaciaOverlay = () => {
                                     </div>
                                 )}
 
-                                {farmacia?.telefono && (
+                                {datoDeHoy && farmacia?.telefono && (
                                     <a
                                         href={telEnlace(farmacia.telefono)}
                                         className={cn("flex items-center gap-2 text-xl md:text-2xl font-bold",
@@ -135,14 +145,25 @@ const FarmaciaOverlay = () => {
                                 )}
                             </div>
 
-                            {(sinDato || enDesacuerdo) && (
+                            {(!datoDeHoy || enDesacuerdo) && (
                                 <div className={cn("flex items-center gap-2 text-sm font-medium max-w-xl",
                                     isDarkTheme ? "text-gray-400" : "text-gray-600")}>
                                     <AlertTriangle size={18} className="flex-shrink-0" />
                                     <span>
-                                        {sinDato
+                                        {!datoDeHoy
                                             ? 'Sin dato verificado para hoy'
                                             : 'Fuentes en desacuerdo: mostramos la fuente primaria'}
+                                    </span>
+                                </div>
+                            )}
+
+                            {hayDatoViejo && farmacia && (
+                                <div className={cn("text-xs font-medium max-w-xl text-center",
+                                    isDarkTheme ? "text-white/40" : "text-black/40")}>
+                                    <span>
+                                        Último dato verificado: {farmacia.nombre}
+                                        {farmacia.direccion ? ` · ${farmacia.direccion}` : ''}
+                                        {' '}({fechaLegada(farmacia.fecha)})
                                     </span>
                                 </div>
                             )}
