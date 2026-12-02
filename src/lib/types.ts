@@ -18,6 +18,7 @@ export interface Article {
   audio_url?: string | null;
   url_slide?: string | null;
   animation_duration?: number; // <--- Agregado para corregir el error de build
+  titulo_gancho_imagen?: string | null; // Gancho único que se muestra sobre la foto
 }
 
 export interface SupabaseArticle {
@@ -36,6 +37,7 @@ export interface SupabaseArticle {
   audio_url?: string;
   url_slide?: string;
   animation_duration?: number; // <--- Agregado para consistencia
+  titulo_gancho_imagen?: string; // Gancho único generado por el rewriter
 }
 
 export interface Video {
@@ -92,6 +94,18 @@ export interface CalendarEvent {
   nombre: string;
   fecha: string;
   hora: string;
+}
+
+export interface FarmaciaTurno {
+  fecha: string;
+  nombre: string | null;
+  direccion: string | null;
+  telefono: string | null;
+  fuente: string;
+  fuentes: string[];
+  discrepancia: Record<string, string> | null;
+  stale: boolean;
+  actualizado_at: string;
 }
 
 export interface TickerText {
