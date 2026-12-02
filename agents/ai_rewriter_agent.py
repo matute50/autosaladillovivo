@@ -473,12 +473,23 @@ RESPONDE EXCLUSIVAMENTE CON UN OBJETO JSON VÁLIDO CON ESTA ESTRUCTURA EXACTA:
             'model': provider['model'],
             'messages': [{'role': 'user', 'content': prompt}],
             'temperature': 0.65,
-            'max_tokens': 1500
+            # El modelo free es de razonamiento: con 1500 tokens se los gastaba en la
+            # cadena de pensamiento, devolvía finish_reason='length' y content=None.
+            # Presupuesto amplio + razonamiento off => JSON completo en ~12s.
+            'max_tokens': 4000,
+            'reasoning': {'enabled': False}
         }
-        resp = requests.post(provider['url'], headers=headers, json=data, timeout=35)
+        resp = requests.post(provider['url'], headers=headers, json=data, timeout=120)
         if resp.status_code == 200:
-            content = resp.json()['choices'][0]['message']['content']
+            payload = resp.json()
+            choices = payload.get('choices') or [{}]
+            finish = choices[0].get('finish_reason')
+            content = (choices[0].get('message') or {}).get('content')
+            if not content:
+                print(f"    [!] OpenRouter respondió sin contenido (finish_reason={finish})")
+                return None
             return self._extract_json(content)
+        print(f"    [!] OpenRouter HTTP {resp.status_code}: {resp.text[:160]}")
         return None
 
     def _call_openai(self, prompt, provider):
@@ -501,6 +512,10 @@ RESPONDE EXCLUSIVAMENTE CON UN OBJETO JSON VÁLIDO CON ESTA ESTRUCTURA EXACTA:
 
     def _extract_json(self, text):
         """Extrae de manera segura el JSON dentro de bloques markdown o texto libre."""
+        if not isinstance(text, str) or not text.strip():
+            # Ciertos modelos (los de razonamiento vía OpenRouter) devuelven
+            # message.content=None cuando se quedan sin tokens: no debe reventar acá.
+            return None
         try:
             return json.loads(text.strip())
         except Exception:
