@@ -11,6 +11,7 @@ import CustomControls from '@/components/CustomControls';
 import VideoTitleBar from '@/components/VideoTitleBar';
 import NewsTicker from '@/components/NewsTicker';
 import WeatherOverlay from '@/components/tv/WeatherOverlay';
+import FarmaciaOverlay from '@/components/tv/FarmaciaOverlay';
 import { cn, cleanTitle } from '@/lib/utils';
 import { Play } from 'lucide-react';
 import AntiGravityLayer from './AntiGravityLayer';
@@ -945,6 +946,7 @@ const VideoSection: React.FC = () => {
             )}
 
             {!isNewsSlide && !isHtmlSlideActive && <WeatherOverlay />}
+            {!isNewsSlide && !isHtmlSlideActive && <FarmaciaOverlay />}
 
             <AnimatePresence>
               {showControls && !isHtmlSlideActive && !isLocalIntro && !isPreRollOverlayActive && (
