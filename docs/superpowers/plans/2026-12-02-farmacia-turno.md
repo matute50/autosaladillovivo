@@ -420,3 +420,26 @@ fi
 - [ ] **Step 4: Reviewer pass (fable-advisor, mente en blanco)** sobre el diff completo: checklist deterministica — credenciales no impresas en log, guardia de mes vigente no saltable, `on_conflict` coincide con el PK real de la tabla, exit codes del runner intactos, overlay no pausa el video, sin campos mostrados como "null". Corregir hallazgos y re-run de Task 11 Step 1.
 
 - [ ] **Step 5: Cierre** — commit final y nota en el spec sobre como desactivar el paso (borrar el bloque farmacia del runner).
+
+---
+
+## Registro de cambio en el runner
+
+El runner vive fuera del repo (`/home/matias/.hermes/scripts/saladillo_pipeline.sh`, script-only del job `saladillo-news-pipeline`). Backup: `/home/matias/.hermes/scripts/backups/saladillo_pipeline.sh.2026-12-02.pre-farmacia.bak`.
+
+```diff
+ "$PYTHON" complete_automation.py --once >> "$RUN_LOG" 2>&1
+ EXIT_CODE=$?
+
++# --- Farmacia de turno: paso independiente y NO fatal ---
++# No puede tumbar el pipeline de noticias ni su exit code (0/2/1).
++"$PYTHON" agents/farmacia_turno_agent.py >> "$RUN_LOG" 2>&1
++FARM_EXIT=$?
++if [ "$FARM_EXIT" -ne 0 ]; then
++    echo "[$(stamp)] WARN farmacia_turno: scraper exit=$FARM_EXIT (no afecta el ciclo de noticias)"
++fi
++
+ case "$EXIT_CODE" in
+```
+
+Verificado: `bash -n` sin errores. Ejecutado el paso farmacia suelto: `bash: exit_farm=1` con `[farmacia] upsert rechazado (HTTP 404)` porque la tabla todavia no fue creada en Supabase; el runner registra WARN y conserva el exit code del ciclo de noticias.
