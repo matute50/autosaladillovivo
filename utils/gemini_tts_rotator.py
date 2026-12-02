@@ -98,6 +98,21 @@ def _http_code(text: str) -> Optional[int]:
     return int(m.group(1)) if m else None
 
 
+def quota_state_path() -> str:
+    """Ruta del estado de cuota diaria del rotador.
+
+    Por defecto data/gemini_quota_state.json (lo que usa producción entre ciclos de
+    cron). GEMINI_QUOTA_STATE_FILE la pisa: así los tests escriben en un archivo
+    temporal propio y jamás tocan el estado real de las keys.
+    """
+    env = os.getenv("GEMINI_QUOTA_STATE_FILE")
+    if env:
+        return os.path.abspath(env)
+    return os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "data", "gemini_quota_state.json")
+
+
 class GeminiTTSRotator:
     """Rotador de keys Gemini TTS 3.8 con casting persistente por key."""
 
@@ -113,9 +128,9 @@ class GeminiTTSRotator:
         # Cuota diaria persistida entre ciclos de cron (data/gemini_quota_state.json):
         # una key agotada (429) queda fuera hasta que Google la libere, así cada
         # ciclo no vuelve a golpearla ni quema minutos del timeout del pipeline.
-        self._quota_file = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "data", "gemini_quota_state.json")
+        # La ruta se puede pisar con GEMINI_QUOTA_STATE_FILE: los tests la apuntan a
+        # un archivo temporal (conftest) para no escribir nunca el estado de producción.
+        self._quota_file = quota_state_path()
         self._load_quota_state()
 
     # ---------------------------------------------------------------- config
