@@ -47,5 +47,23 @@ class ParseAhoraCalendarTests(unittest.TestCase):
         self.assertIsNone(cal["mes"])
 
 
+class ParseAbcDirectoryTests(unittest.TestCase):
+    def setUp(self):
+        self.directory_html = open(FIXTURES / "abc_directory.html", encoding="utf-8").read()
+
+    def test_indexa_las_nueve_farmacias_por_nombre_normalizado(self):
+        d = FarmaciaTurnoAgent.parse_abc_directory(self.directory_html)
+        self.assertEqual(len(d), 9)
+        self.assertIn("libertad", d)
+        self.assertIn("3158", d["libertad"]["direccion"])
+        self.assertRegex(d["libertad"]["telefono"], r"\d{4,8}")
+
+    def test_no_confunde_el_directorio_con_un_calendario(self):
+        d = FarmaciaTurnoAgent.parse_abc_directory(self.directory_html)
+        self.assertEqual(sorted(d), sorted(
+            ["abelenda", "cartelle", "demaria", "fuillerat", "juan martin",
+             "libertad", "manzano", "marcos", "orianda"]))
+
+
 if __name__ == "__main__":
     unittest.main()

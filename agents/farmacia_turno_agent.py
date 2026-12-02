@@ -94,6 +94,25 @@ class FarmaciaTurnoAgent:
                         " ".join(tokens[inicio_direccion:]))
         return FarmaciaTurnoAgent._titulo(linea), ""
 
+    _DIRECTORIO_ABC = re.compile(
+        r"\"([^\"]{2,40})\"\s*:\s*\{\s*dir\s*:\s*\"([^\"]*)\"\s*,\s*tel\s*:\s*\"([^\"]*)\"",
+    )
+
+    @staticmethod
+    def parse_abc_directory(html_page: str) -> dict:
+        """ABC Saladillo aporta el ROLL CALL (nombre -> direccion formal + telefono fijo).
+
+        Ojo: este diccionario NO es un calendario. La pagina canonica
+        /farmacias-de-turno/ esta congelada en marzo/2026, asi que de ACA se toma
+        el telefono oficial de cada farmacia, nunca a quien le toca hoy.
+        """
+        directorio = {}
+        for nombre, direccion, telefono in FarmaciaTurnoAgent._DIRECTORIO_ABC.findall(html_page or ""):
+            clave = FarmaciaTurnoAgent.normalize_nombre(nombre)
+            if clave:
+                directorio[clave] = {"nombre": nombre, "direccion": direccion, "telefono": telefono}
+        return directorio
+
     @staticmethod
     def parse_info_title(title: str) -> Optional[dict]:
         """Titulo de la nota diaria de InfoSaladillo -> {'nombre','direccion','telefono'}.
