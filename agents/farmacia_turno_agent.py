@@ -6,6 +6,7 @@ en la tabla Supabase `farmacia_turno`.
 import html as html_module
 import re
 import unicodedata
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 
@@ -112,6 +113,108 @@ class FarmaciaTurnoAgent:
             if clave:
                 directorio[clave] = {"nombre": nombre, "direccion": direccion, "telefono": telefono}
         return directorio
+
+    _TZ_AR = timezone(timedelta(hours=-3))
+
+    @staticmethod
+    def arg_today(now_utc: datetime) -> date:
+        """Date local de Buenos Aires (UTC-3) para una marca de tiempo UTC."""
+        if now_utc.tzinfo is None:
+            now_utc = now_utc.replace(tzinfo=timezone.utc)
+        return now_utc.astimezone(FarmaciaTurnoAgent._TZ_AR).date()
+
+    @staticmethod
+    def _fecha_local(valor: str) -> Optional[date]:
+        try:
+            dt = datetime.fromisoformat((valor or "").replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(FarmaciaTurnoAgent._TZ_AR)
+        return dt.date()
+
+    @staticmethod
+    def _buscar_directorio(directorio: dict, nombre: str) -> Optional[dict]:
+        """Busca 'Abelenda II' tambien como 'abelenda' (el directorio no trae sufijos)."""
+        clave = FarmaciaTurnoAgent.normalize_nombre(nombre)
+        if clave in directorio:
+            return directorio[clave]
+        for key, entry in directorio.items():
+            if clave.startswith(key + " ") or key.startswith(clave + " "):
+                return entry
+        return None
+
+    @staticmethod
+    def resolve(info_posts: list, ahora_content: str, abc_html: str,
+                ahora_date: str, hoy: datetime) -> dict:
+        """Cruza las tres fuentes y devuelve la fila del dia (o stale si nadie la cubre).
+
+        `ahora_date` se conserva por contrato pero NO decide la vigencia: el post de Ahora
+        tiene slug 'julio-2026' y adentro dice 'MES DICIEMBRE 2026', asi que la vigencia
+        se lee SIEMPRE del contenido.
+        """
+        fecha_hoy = hoy.astimezone(FarmaciaTurnoAgent._TZ_AR).date() if hoy.tzinfo else hoy.date()
+        resultado = {
+            "fecha": None, "nombre": None, "direccion": None, "telefono": None,
+            "fuente": "desconocida", "fuentes": [], "discrepancia": None, "stale": True,
+        }
+
+        # 1) InfoSaladillo: la nota diaria (publicada hoy o ayer, porque el turno
+        #    arranca a las 08:00 y a la medianoche el vigente todavia es el de ayer).
+        info = None
+        for post in info_posts or []:
+            fecha_post = FarmaciaTurnoAgent._fecha_local(post.get("date", ""))
+            if fecha_post not in (fecha_hoy, fecha_hoy - timedelta(days=1)):
+                continue
+            titulo = html_module.unescape(post.get("title", {}).get("rendered", ""))
+            info = FarmaciaTurnoAgent.parse_info_title(titulo)
+            if info:
+                break
+
+        # 2) Ahora: el calendario mensual SOLO vale si declara el mes de hoy.
+        calendario = FarmaciaTurnoAgent.parse_ahora_calendar(ahora_content)
+        item_ahora = None
+        if calendario["mes"] == fecha_hoy.month and calendario["anio"] == fecha_hoy.year:
+            item_ahora = next(
+                (i for i in calendario["items"] if i["dia"] == fecha_hoy.day), None)
+
+        directorio = FarmaciaTurnoAgent.parse_abc_directory(abc_html)
+
+        if info:
+            resultado.update({
+                "fecha": fecha_hoy.isoformat(),
+                "nombre": info["nombre"],
+                "direccion": info["direccion"],
+                "telefono": info["telefono"],
+                "fuente": "infosaladillo",
+                "fuentes": ["infosaladillo"],
+                "stale": False,
+            })
+            if item_ahora:
+                if FarmaciaTurnoAgent.normalize_nombre(item_ahora["nombre"]) == \
+                        FarmaciaTurnoAgent.normalize_nombre(info["nombre"]):
+                    resultado["fuentes"].append("ahora")
+                else:
+                    # Se queda con la primaria y deja la diferencia anotada para auditar.
+                    resultado["discrepancia"] = {"ahora": item_ahora["nombre"]}
+            return resultado
+
+        # 3) Sin nota diaria: el calendario vigente + los datos formales del directorio.
+        if item_ahora:
+            entry = FarmaciaTurnoAgent._buscar_directorio(directorio, item_ahora["nombre"])
+            resultado.update({
+                "fecha": fecha_hoy.isoformat(),
+                "nombre": item_ahora["nombre"],
+                "direccion": (entry or {}).get("direccion") or item_ahora["direccion"],
+                "telefono": (entry or {}).get("telefono"),
+                "fuente": "ahora",
+                "fuentes": ["ahora"] + (["abc"] if entry else []),
+                "stale": False,
+            })
+            return resultado
+
+        # 4) Nadie cubre el dia: nunca se inventa una farmacia.
+        return resultado
 
     @staticmethod
     def parse_info_title(title: str) -> Optional[dict]:
