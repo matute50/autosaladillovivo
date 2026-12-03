@@ -140,60 +140,94 @@ class AiRewriterAgent:
             },
         }
 
-    def _pick_best_gancho(self, opciones: list, radial: str = "") -> str:
-        """
-        Elige la mejor opción de las 5 generadas por la LLM.
-        Criterios: cierre válido (no colgante), rango ideal 4-9 palabras,
-        contiene verbo de acción, y descarta las que no cumplen coherencia mínima.
-        """
-        _DANGLING = {
-            'y','o','u','e','de','del','al','a','con','en','para','por','que','se',
-            'sus','su','un','una','el','la','los','las','lo','sobre','desde','hasta',
-            'entre','tras','sin','según','como','donde','cuando','mientras','aunque',
-            'pero','durante','mediante','hacia','ante','pese','salvo','cabe',
-            'nuevo','nueva','primer','primera','segundo','segunda',
-        }
-        _VERB_HINTS = {  # sufijos que sugieren verbo conjugado en 3ª persona plural/singular
-            'an','en','ó','ió','eron','aron','ieron','ía','aba','aba','ió','ará','ería','ó'
-        }
+    # Cierre prohibido en un titular: preposiciones, conjunciones y artículos sueltos.
+    _DANGLING_WORDS = {
+        'y', 'o', 'u', 'e', 'de', 'del', 'al', 'a', 'con', 'en', 'para', 'por', 'que',
+        'se', 'sus', 'su', 'un', 'una', 'el', 'la', 'los', 'las', 'lo', 'sobre', 'desde',
+        'hasta', 'entre', 'tras', 'sin', 'según', 'como', 'donde', 'cuando', 'mientras',
+        'aunque', 'pero', 'durante', 'mediante', 'hacia', 'ante', 'pese', 'salvo', 'cabe',
+    }
 
-        def score(opt: str) -> int:
-            s = 0
-            words = opt.strip().split()
-            n = len(words)
-            if n < 3 or n > 14:
-                return -100  # descartada
-            last = words[-1].lower().strip(',.¡!¿?;:')
-            if last in _DANGLING:
-                return -50   # cierre inadecuado
-            # Bonus longitud ideal (4-9)
-            if 4 <= n <= 9:
-                s += 30
-            elif n <= 12:
-                s += 15
-            else:
-                s += 5
-            # Bonus si tiene verbo (heurística: alguna palabra termina en sufijo verbal)
-            has_verb = any(w.lower().rstrip('.¡!¿?').endswith(v) for w in words for v in _VERB_HINTS if len(v) >= 2)
-            if has_verb:
-                s += 20
-            # Bonus si contiene topónimo local
-            if any(loc in opt.lower() for loc in ('saladillo', 'cazón', 'saladilloville', 'saldillo')):
-                s += 10
-            # Bonus si usa estructura de dos puntos (buena maquetación)
-            if ':' in opt:
-                s += 5
-            return s
+    def _gancho_gate(self, gancho: str) -> tuple:
+        """
+        Gate de calidad del GANCHO ÚNICO (reemplaza al scorer heurístico de 5 opciones).
+        Devuelve (ok, motivo); el motivo se le devuelve al modelo en el reintento para
+        que corrija el error concreto en vez de tirar otro titular al azar.
+        """
+        g = (gancho or "").strip()
+        if not g:
+            return False, "el gancho está vacío"
+        if '...' in g or '…' in g:
+            return False, "el gancho queda cortado con puntos suspensivos"
+        words = g.split()
+        if len(words) < 3:
+            return False, (f"el gancho tiene {len(words)} palabra(s): es una etiqueta temática, "
+                           "no una micro-noticia con desarrollo")
+        if len(words) > 14:
+            return False, f"el gancho tiene {len(words)} palabras: el máximo es 14"
+        last = words[-1].lower().strip(',.¡!¿?;:')
+        if last in self._DANGLING_WORDS:
+            return False, f"el gancho termina en '{last}': la frase queda incompleta"
+        return True, "ok"
 
-        scored = sorted(
-            [(score(o), o) for o in opciones if isinstance(o, str) and o.strip()],
-            key=lambda x: x[0], reverse=True
-        )
-        best = scored[0][1].strip() if scored else ""
-        # Si ninguna pasó el filtro, usar radial clampado como último recurso
-        if not best or best.startswith("Opción"):
-            return self._clamp_title_to_max_words(radial or "Noticia de Saladillo", max_words=14)
-        return self._clamp_title_to_max_words(best, max_words=14)
+    def _call_provider(self, prov_key: str, prompt: str, prov: dict):
+        """Despacho por proveedor: lo usan el paso principal y el reintento del gancho."""
+        if prov_key == 'gemini':
+            return self._call_gemini(prompt, prov)
+        if prov_key == 'groq':
+            return self._call_groq(prompt, prov)
+        if prov_key == 'glm':
+            return self._call_glm(prompt, prov)
+        if prov_key == 'openrouter':
+            return self._call_openrouter(prompt, prov)
+        if prov_key == 'openai':
+            return self._call_openai(prompt, prov)
+        return None
+
+    def _regenerate_gancho(self, title: str, content: str, motivo: str) -> str:
+        """
+        Un solo llamado enfocado: pedir UN gancho cuando el del paso principal no pasó
+        el gate. Devuelve '' si ningún proveedor responde o el candidato sigue mal.
+        """
+        retry_prompt = f"""Sos editor periodístico de Saladillo Vivo. Escribí UN SOLO titular visual para poner sobre la foto de esta noticia.
+
+REGLA DE ORO — COHERENCIA · DESARROLLO · CIERRE:
+• COHERENCIA: sujeto y verbo concordantes; el lector entiende el hecho solo leyendo el titular.
+• DESARROLLO: quién + qué hizo + dónde, en miniatura. No una etiqueta temática.
+• CIERRE ADECUADO: la última palabra es un sustantivo, un verbo conjugado o un nombre propio. Prohibido cerrar con preposición, conjunción, artículo o adjetivo huérfano.
+
+LONGITUD: ideal 4 a 8 palabras, máximo 14. Sujeto + verbo de acción en indicativo. Sin puntos suspensivos.
+VERACIDAD: 100% fiel al hecho real. Cero clickbait. Nunca mencionar medios de origen ni fórmulas de atribución.
+ELEGÍ VOS el enfoque que mejor le quede al hecho: contraste, juego de palabras, intriga legítima, acción ultra-corta o estructura con dos puntos.
+
+PROBLEMA DETECTADO EN EL INTENTO ANTERIOR: {motivo}
+No repitas ese error.
+
+TITULAR ORIGINAL DE LA NOTICIA: {title}
+TEXTO: {content[:1200]}
+
+RESPONDÉ EXCLUSIVAMENTE con este JSON de un solo valor:
+{{"titulo_gancho_imagen": "El único titular visual"}}
+"""
+        for prov_key in ('gemini', 'groq', 'glm', 'openrouter', 'openai'):
+            prov = self.providers.get(prov_key)
+            if not prov or not prov.get('key'):
+                continue
+            try:
+                out = self._call_provider(prov_key, retry_prompt, prov)
+            except Exception as e:
+                print(f"    [!] Reintento de gancho con {prov['name']} falló: {e}")
+                continue
+            if not out:
+                continue
+            crudo = out.get('titulo_gancho_imagen') or out.get('titulo_gancho') or out.get('gancho')
+            candidato = str(crudo).strip() if crudo else ""
+            ok, nuevo_motivo = self._gancho_gate(candidato)
+            if ok:
+                print(f"    -> Gancho recuperado en el reintento con {prov['name']}: '{candidato}'")
+                return candidato
+            print(f"    [!] El reintento con {prov['name']} tampoco pasó el gate: {nuevo_motivo}")
+        return ""
 
     def _clamp_title_to_max_words(self, title: str, max_words: int = 14) -> str:
         """
@@ -244,7 +278,7 @@ Si el despacho corresponde a una noticia de orden NACIONAL o INTERNACIONAL sin a
 Si la noticia SÍ es local o regional, incluye "es_local_regional": true y cumple las siguientes 5 directivas:
 
 1. TÍTULO VISUAL / GANCHO PARA IMAGEN (titulo_gancho_imagen — MÁXIMO 14 PALABRAS, OBLIGATORIO):
-   Rol: Actúa como un editor periodístico profesional y especialista en comunicación digital y diseño editorial. Tu objetivo es generar opciones de titulares visuales diseñados específicamente para colocarse sobre la imagen principal de una noticia.
+   Rol: Actúa como un editor periodístico profesional y especialista en comunicación digital y diseño editorial. Tu objetivo es escribir el titular visual que va sobre la imagen principal de una noticia: uno solo, pregnante y lo más breve posible.
 
    REGLA DE ORO — COHERENCIA · DESARROLLO · CIERRE:
    • COHERENCIA — Las palabras deben relacionarse lógicamente entre sí: sujeto concordante con verbo, adjetivos al sustantivo correcto, sin saltos de tema. El lector entiende el hecho solo leyendo el gancho.
@@ -265,14 +299,9 @@ Si la noticia SÍ es local o regional, incluye "es_local_regional": true y cumpl
    RECURSOS DE TITULACIÓN CREATIVA:
    Juegos de palabras o doble sentido contextualizado · Paradojas y contrastes de hechos · Metáforas visuales sencillas · Preguntas de intriga sobre la consecuencia principal · Estructura de dos puntos (:) separando contexto del gancho.
 
-   ENTREGA: generá exactamente 5 opciones en "titulo_gancho_imagen_opciones" (array), una por cada enfoque:
-   Opción 1 (Paradoja / Contraste): Resalta la contradicción o lo insólito del hecho real.
-   Opción 2 (Juego de palabras / Creativo): Doble sentido o metáfora ingeniosa sin perder rigor informativo.
-   Opción 3 (Intriga / Suspense): Despierta curiosidad sobre el impacto o la consecuencia del suceso.
-   Opción 4 (Acción ultra-corta): Máximo 5-6 palabras con verbo de acción directo e impactante.
-   Opción 5 (Dos puntos): "[Sujeto/Concepto clave]: [Gancho visual u oración de impacto]"
+   ENTREGA: UN SOLO gancho en "titulo_gancho_imagen". Evaluá internamente qué enfoque le queda mejor al hecho real —contraste, juego de palabras, intriga legítima, acción ultra-corta o estructura con dos puntos— y escribí únicamente ese titular. Priorizá pregnancia y brevedad: ideal 4 a 8 palabras, máximo 14. Nada de listas ni alternativas: una sola frase.
 
-   Cada opción debe cumplir COHERENCIA · DESARROLLO · CIERRE. En "titulo_gancho_imagen" colocá la mejor opción de las 5.
+   Debe cumplir COHERENCIA · DESARROLLO · CIERRE.
 
    ✅ Ejemplos completos:
    "Inauguran polideportivo municipal en Saladillo" (6) · "Tormentas fuertes: alerta para toda la región" (6) · "¿Qué pasa con el agua en Saladillo?" (6) · "Chofer volcó en la ruta 226" (5) · "Robótica: estudiantes saladillenses campeones" (4)
@@ -352,14 +381,7 @@ RESPONDE EXCLUSIVAMENTE CON UN OBJETO JSON VÁLIDO CON ESTA ESTRUCTURA EXACTA:
   "es_local_regional": true,
   "tono": "NEUTRAL",
   "titulo_radial": "Titular radial corto y directo en presente (máximo 12 palabras)",
-  "titulo_gancho_imagen": "Mejor gancho elegido de las 5 opciones (3 a 14 palabras)",
-  "titulo_gancho_imagen_opciones": [
-    "Opción 1 paradoja/contraste",
-    "Opción 2 juego de palabras",
-    "Opción 3 intriga/suspense",
-    "Opción 4 acción ultra-corta (5-6 palabras)",
-    "Opción 5 estructura dos puntos"
-  ],
+  "titulo_gancho_imagen": "Un solo gancho visual para la foto (ideal 4 a 8 palabras, máximo 14)",
   "contenido_optimizado": "Texto radial de 80 a 110 palabras: arranque de impacto, desarrollo de impacto comunitario y frase conclusiva de cierre; números en letras; puntuación estratégica...",
   "narracion_parts": [
     {{"text": "Gancho inicial (12 a 40 palabras), listo para leerse palabra por palabra",
@@ -770,16 +792,7 @@ RESPONDE EXCLUSIVAMENTE CON UN OBJETO JSON VÁLIDO CON ESTA ESTRUCTURA EXACTA:
                 continue
 
             try:
-                if prov_key == 'gemini':
-                    ai_result = self._call_gemini(prompt, prov)
-                elif prov_key == 'groq':
-                    ai_result = self._call_groq(prompt, prov)
-                elif prov_key == 'glm':
-                    ai_result = self._call_glm(prompt, prov)
-                elif prov_key == 'openrouter':
-                    ai_result = self._call_openrouter(prompt, prov)
-                elif prov_key == 'openai':
-                    ai_result = self._call_openai(prompt, prov)
+                ai_result = self._call_provider(prov_key, prompt, prov)
 
                 if ai_result:
                     # Mapeo flexible de nombres de claves devueltos por el LLM
@@ -827,17 +840,20 @@ RESPONDE EXCLUSIVAMENTE CON UN OBJETO JSON VÁLIDO CON ESTA ESTRUCTURA EXACTA:
             ai_result = self.local_heuristic_fallback(title, content)
             used_provider = 'Fallback Heurístico Local'
 
-        # Selección automática: si la LLM devolvió 5 opciones, elegir la mejor
-        opciones_gancho = ai_result.get('titulo_gancho_imagen_opciones')
-        if isinstance(opciones_gancho, list) and len(opciones_gancho) >= 2:
-            radial_ref = ai_result.get('titulo_radial') or title
-            ai_result['titulo_gancho_imagen'] = self._pick_best_gancho(opciones_gancho, radial=radial_ref)
-            print(f"    -> Gancho seleccionado de {len(opciones_gancho)} opciones: '{ai_result['titulo_gancho_imagen']}'")
-
-        # Fallback: construir titulo_gancho_imagen si no vino ni por opciones ni directo
-        if 'titulo_gancho_imagen' not in ai_result or not ai_result.get('titulo_gancho_imagen'):
+        # Gate del gancho único: si no cumple COHERENCIA · DESARROLLO · CIERRE se hace UN
+        # reintento enfocado (con el motivo concreto del rechazo) y, si sigue mal,
+        # clamp coherente del titular radial.
+        gancho = (ai_result.get('titulo_gancho_imagen') or "").strip()
+        ok, motivo = self._gancho_gate(gancho)
+        if not ok:
+            print(f"    ⚠️  Gancho descartado: {motivo} — reintento enfocado de un solo titular")
+            gancho = self._regenerate_gancho(title, content, motivo) or gancho
+            ok, motivo = self._gancho_gate(gancho)
+        if not ok:
             source_for_hook = ai_result.get('titulo_radial') or ai_result.get('titulo_optimizado') or title
-            ai_result['titulo_gancho_imagen'] = self._clamp_title_to_max_words(source_for_hook, max_words=14)
+            gancho = self._clamp_title_to_max_words(source_for_hook, max_words=14)
+            print(f"    -> Gancho final por clamp del titular radial: '{gancho}'")
+        ai_result['titulo_gancho_imagen'] = gancho
 
         # Clamp duro final del título radial a 12 palabras
         if ai_result.get('titulo_radial'):
@@ -933,8 +949,7 @@ RESPONDE EXCLUSIVAMENTE CON UN OBJETO JSON VÁLIDO CON ESTA ESTRUCTURA EXACTA:
 
         return {
             'titulo_ia': final_titulo,          # Título radial (hasta 12 palabras)
-            'titulo_gancho_imagen': final_gancho,  # Gancho imagen elegido (máx 14 palabras)
-            'titulo_gancho_imagen_opciones': ai_result.get('titulo_gancho_imagen_opciones') or [],  # Las 5 opciones generadas
+            'titulo_gancho_imagen': final_gancho,  # Gancho único visible sobre la foto (máx 14 palabras)
             'contenido_ia': final_contenido,
             'narracion_parts': narracion_parts,
             'tono': _tono_raw,

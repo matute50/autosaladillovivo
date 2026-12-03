@@ -244,10 +244,8 @@ class StorageAgent:
             hook_title = ai_data.get('titulo_gancho_imagen') or ai_data.get('titulo_gancho')
             if hook_title:
                 patch_payload['titulo_gancho_imagen'] = hook_title
-            # Guardar las 5 opciones generadas (JSONB array)
-            opciones = ai_data.get('titulo_gancho_imagen_opciones')
-            if isinstance(opciones, list) and opciones:
-                patch_payload['titulo_gancho_imagen_opciones'] = opciones
+            # 'titulo_gancho_imagen_opciones' quedó DEPRECADA: el pipeline entrega un
+            # solo gancho. La columna existe en Supabase pero ya no se alimenta.
         else:
             original_title = ''
             radial_title = ''

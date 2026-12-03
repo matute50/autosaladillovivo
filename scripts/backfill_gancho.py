@@ -9,8 +9,8 @@ el contenido viejo no se arregla solo.
 
 Qué hace por nota:
   1. Lee title/text/image_url desde Supabase.
-  2. Pasa el texto YA publicado por el rewriter → 5 opciones de gancho + mejor elegida.
-  3. PATCHea SOLO titulo_gancho_imagen y titulo_gancho_imagen_opciones.
+  2. Pasa el texto YA publicado por el rewriter → UN gancho validado por el gate.
+  3. PATCHea SOLO titulo_gancho_imagen.
 
 Qué NO hace: no re-redacta el text publicado, no toca title, audio_url, url_slide,
 animation_duration ni updatedAt (para no desordenar el feed del sitio).
@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 from agents.ai_rewriter_agent import AiRewriterAgent  # noqa: E402
 from agents.storage_agent import StorageAgent  # noqa: E402
 
-FIELDS = "id,title,text,image_url,titulo_gancho_imagen,titulo_gancho_imagen_opciones,created_at"
+FIELDS = "id,title,text,image_url,titulo_gancho_imagen,created_at"
 
 
 def fetch_article(storage, article_id):
@@ -58,7 +58,7 @@ def looks_like_title_copy(gancho, title):
 
 
 def process(rewriter, article):
-    """Devuelve (gancho, opciones, provider) o None si la IA rechaza la nota."""
+    """Devuelve (gancho, provider) o None si la IA rechaza la nota."""
     ai = rewriter.rewrite_article({
         "original_title": article.get("title") or "",
         "original_text": article.get("text") or "",
@@ -66,17 +66,13 @@ def process(rewriter, article):
     })
     if not ai or ai.get("rejected"):
         return None
-    opciones = ai.get("titulo_gancho_imagen_opciones")
-    opciones = [o.strip() for o in opciones if isinstance(o, str) and o.strip()] \
-        if isinstance(opciones, list) else []
     gancho = (ai.get("titulo_gancho_imagen") or "").strip()
-    return gancho, opciones, ai.get("ai_provider") or "?"
+    return gancho, ai.get("ai_provider") or "?"
 
 
-def persist(storage, article_id, gancho, opciones):
+def persist(storage, article_id, gancho):
     patch = {
         "titulo_gancho_imagen": gancho,
-        "titulo_gancho_imagen_opciones": opciones,
     }
     resp = requests.patch(
         storage.base_rest_url,
@@ -120,28 +116,23 @@ def main():
             print("   ⚠️  la IA rechazó la nota (orden nacional/internacional) → se saltea\n")
             failed += 1
             continue
-        gancho, opciones, provider = res
+        gancho, provider = res
 
-        if len(opciones) != 5:
-            print(f"   ⚠️  {len(opciones)} opciones (se esperaban 5) → se saltea por seguridad")
-            print("       opciones:", opciones, "\n")
+        ok_gancho, motivo = rewriter._gancho_gate(gancho)
+        if not ok_gancho:
+            print(f"   ⚠️  el gancho no pasó el gate: {motivo} → se saltea")
+            print(f"       gancho: {gancho!r}\n")
             failed += 1
             continue
 
         print(f"   provider: {provider}")
-        for i, o in enumerate(opciones, 1):
-            marca = "  ← elegida" if o == gancho else ""
-            print(f"     {i}. ({word_count(o):>2} pal) {o}{marca}")
-        if word_count(gancho) > 14:
-            print(f"   ⚠️  el gancho elegido tiene {word_count(gancho)} palabras (>14) → se saltea")
-            failed += 1
-            continue
+        print(f"   gancho ({word_count(gancho):>2} pal): {gancho}")
 
         if not args.apply:
             print("   preview: nada escrito. Repasar y repetir con --apply\n")
             continue
 
-        status, body = persist(storage, article_id, gancho, opciones)
+        status, body = persist(storage, article_id, gancho)
         if status not in (200, 204):
             print(f"   ❌ PATCH falló {status}: {body}\n")
             failed += 1
@@ -152,9 +143,8 @@ def main():
             print(f"   ⚠️  PATCH {status} pero no se pudo volver a leer la nota para verificar\n")
             failed += 1
             continue
-        stored = verify.get("titulo_gancho_imagen_opciones") or []
         print(f"   ✅ PATCH {status} | verificado en DB: gancho='{verify.get('titulo_gancho_imagen')}' "
-              f"| opciones={len(stored)}")
+              f"({word_count(verify.get('titulo_gancho_imagen'))} pal)")
         ok += 1
         print()
 

@@ -31,7 +31,7 @@ export async function getArticlesForHome(limitTotal: number = 25) {
 
   // Optimization: Fetch only necessary columns for the home rail. Exclude 'text' to save bandwidth.
   // Add status=eq.published to exclude draft/in-progress articles that may appear before audio/slide generation completes.
-  const apiUrl = `${supabaseUrl}/rest/v1/articles?select=id,title,image_url,featureStatus,updatedAt,created_at,slug,description,meta_title,meta_description,meta_keywords,published_at,audio_url,url_slide,animation_duration&status=eq.published&or=(published_at.is.null,published_at.lte.${now.toISOString()})&created_at=gte.${fortyEightHoursAgo}&order=created_at.desc&limit=${limitTotal}`;
+  const apiUrl = `${supabaseUrl}/rest/v1/articles?select=id,title,image_url,featureStatus,updatedAt,created_at,slug,description,meta_title,meta_description,meta_keywords,published_at,audio_url,url_slide,animation_duration,titulo_gancho_imagen&status=eq.published&or=(published_at.is.null,published_at.lte.${now.toISOString()})&created_at=gte.${fortyEightHoursAgo}&order=created_at.desc&limit=${limitTotal}`;
 
   try {
     const response = await fetch(apiUrl, {
@@ -73,6 +73,7 @@ export async function getArticlesForHome(limitTotal: number = 25) {
       audio_url: item.audio_url,
       url_slide: item.url_slide,
       animation_duration: (item as any).animation_duration,
+      titulo_gancho_imagen: item.titulo_gancho_imagen || null,
     }));
 
     // Clasificar noticias
@@ -433,7 +434,7 @@ export async function getArticlesForRss(limit: number = 50): Promise<Article[]> 
   const fortyEightHoursAgo = new Date(now.getTime() - (48 * 60 * 60 * 1000)).toISOString();
 
   // CORRECCIÓN: Agregado 'animation_duration' también aquí por consistencia
-  const apiUrl = `${supabaseUrl}/rest/v1/articles?select=id,title,text,image_url,featureStatus,updatedAt,created_at,slug,description,meta_title,meta_description,meta_keywords,published_at,audio_url,url_slide,animation_duration&or=(published_at.is.null,published_at.lte.${now.toISOString()})&created_at=gte.${fortyEightHoursAgo}&order=created_at.desc&limit=${limit}`;
+  const apiUrl = `${supabaseUrl}/rest/v1/articles?select=id,title,text,image_url,featureStatus,updatedAt,created_at,slug,description,meta_title,meta_description,meta_keywords,published_at,audio_url,url_slide,animation_duration,titulo_gancho_imagen&or=(published_at.is.null,published_at.lte.${now.toISOString()})&created_at=gte.${fortyEightHoursAgo}&order=created_at.desc&limit=${limit}`;
 
   try {
     const response = await fetch(apiUrl, {
@@ -471,6 +472,7 @@ export async function getArticlesForRss(limit: number = 50): Promise<Article[]> 
       audio_url: item.audio_url,
       url_slide: item.url_slide,
       animation_duration: (item as any).animation_duration,
+      titulo_gancho_imagen: item.titulo_gancho_imagen || null,
     }));
 
   } catch (error) {
@@ -581,7 +583,7 @@ export async function getVideoById(id: string): Promise<Video | null> {
 export async function getArticleById(id: string): Promise<Article | null> {
   const { data, error } = await supabase
     .from('articles')
-    .select('id, title, image_url, featureStatus, updatedAt, created_at, slug, description, audio_url, url_slide, animation_duration')
+    .select('id, title, image_url, featureStatus, updatedAt, created_at, slug, description, audio_url, url_slide, animation_duration, titulo_gancho_imagen')
     .eq('id', id)
     .maybeSingle();
 

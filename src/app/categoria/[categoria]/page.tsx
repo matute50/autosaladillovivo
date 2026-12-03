@@ -26,7 +26,7 @@ async function getNewsForCategory(category: string): Promise<Article[]> {
   const { data, error } = await supabase
     .from('articles')
     // My select query (with created_at, thumbnail_url, no imageUrl, and url_slide from remote)
-    .select('id, title, text, image_url, featureStatus, created_at, updatedAt, slug, description, meta_title, meta_description, meta_keywords, audio_url, url_slide')
+    .select('id, title, text, image_url, featureStatus, created_at, updatedAt, slug, description, meta_title, meta_description, meta_keywords, audio_url, url_slide, titulo_gancho_imagen')
     .eq('featureStatus', category)
     .order('created_at', { ascending: false }); // My fix
 

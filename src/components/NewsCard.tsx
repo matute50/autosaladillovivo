@@ -41,8 +41,9 @@ const NewsCard: React.FC<NewsCardProps> = ({ newsItem, index = 0, className = ''
     return words.slice(0, maxWords).join(' ');
   };
 
-  // Máximo 14 palabras: el backend clampa a 14; el frontend muestra todo sin ellipsis
-  const title = truncateWords(cleanFull(rawTitle || cleanFull(ganchoImagen)), 14);
+  // El gancho de imagen es el titular que se lee sobre la foto; el título de la nota
+  // queda como respaldo cuando el gancho está vacío (noticias anteriores al backfill).
+  const title = truncateWords(cleanFull(ganchoImagen || rawTitle), 14);
 
   const finalImageUrl = getHighResolutionImageUrl(newsItem.image_url || newsItem.imageUrl);
   

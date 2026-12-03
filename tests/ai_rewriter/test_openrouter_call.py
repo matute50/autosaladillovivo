@@ -7,7 +7,7 @@ Por qué existen:
   finish_reason='length' con message.content=None. Eso tiraba
   TypeError: expected string or bytes-like object en _extract_json(None) y el
   pipeline caía al fallback heurístico, que copia el título original en
-  titulo_gancho_imagen y nunca genera las 5 opciones.
+  titulo_gancho_imagen y nunca genera el gancho.
 """
 import unittest
 from unittest.mock import patch, MagicMock
@@ -82,13 +82,6 @@ class ProviderSelectionTests(unittest.TestCase):
             "es_local_regional": True,
             "titulo_radial": "Ciclistas saladillenses llegan a Luján",
             "titulo_gancho_imagen": "Fe y pedales: saladillenses llegan a Luján",
-            "titulo_gancho_imagen_opciones": [
-                "Cuatro mil ruedas, una sola fe compartida",
-                "Pedalean la fe hasta la Basílica",
-                "¿Qué los mueve a pedalear tanto?",
-                "Llegaron a Luján tras horas de ruta",
-                "Saladillo dijo presente en Luján",
-            ],
             "contenido_optimizado": "Cuerpo reescrito por la IA para locución.",
             "narracion_parts": ["Cuerpo reescrito por la IA para locución."],
             "titulo_original_con_texto": "noticia",
@@ -100,7 +93,7 @@ class ProviderSelectionTests(unittest.TestCase):
         self.assertTrue(m.called, "debería haber llamado a OpenRouter")
         self.assertFalse(fallback.called, "no debería caer al heurístico")
         self.assertEqual(res.get("ai_provider"), "OpenRouter")
-        self.assertEqual(len(res.get("titulo_gancho_imagen_opciones") or []), 5)
+        self.assertEqual(res.get("titulo_gancho_imagen"), "Fe y pedales: saladillenses llegan a Luján")
 
 
 if __name__ == "__main__":
