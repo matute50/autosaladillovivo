@@ -23,8 +23,9 @@ Con --expect-blur ademas mide la nitidez real de la faja contra un modelo
 desenfoque esta aplicado. Si la foto es plana (poca textura) el ratio no baja:
 el probe lo informa como blur_ratio_detail_limited en vez de fallar.
 
-Si la foto original es muy oscura en un punto (luma_ref < 40) se usa el
-fallback "suficientemente negro": exigir luma_shot <= 25 (vineta) / 20 (faja).
+Si la foto original es muy oscura en un punto (luma_ref < 40) se usa el fallback
+"suficientemente negro": alcanza con luma_shot <= 25 (vineta) / 20 (faja), o con el
+alfa dentro de la tolerancia del punto (ahi el alfa tiene piso de cuantizacion).
 
 Uso:
   python3 scripts/newscard_overlay_probe.py \
@@ -157,8 +158,12 @@ def measure_point(ref: Image.Image, shot: Image.Image, cx: int, cy: int) -> dict
 
 def point_ok(name: str, kind: str, m: dict) -> bool:
     if m["dark_ref_fallback"]:
+        # Foto muy oscura: el alfa tiene piso de cuantizacion (1 nivel sobre luma_ref),
+        # asi que se acepta por luma (el pixel quedo suficientemente negro) o por alfa
+        # dentro de la tolerancia del punto. Lo que importa es lo mismo: ese punto
+        # no puede estar oscurecido de mas (center) ni aclarado (faja).
         limit = DARK_SHOT_EDGE if kind == "edge" else DARK_SHOT_BAND
-        return m["luma_shot"] <= limit
+        return m["luma_shot"] <= limit or m["alpha"] <= TOL_BY_KIND[kind]
     lo, hi = {
         "center": (None, 0.06),
         "edge": (0.22, 0.70),

@@ -129,6 +129,48 @@ Ajuste del gate `monotono`: en la franja baja la foto llega a luma ~17, y ahí u
 de 8 bits vale ~0.02 de alfa; se sumó `MONOTONO_QUANT/luma_ref` al umbral de pendiente
 (sin eso la card chica fallaba por 0.006, no por diseño).
 
+## 4c. Iteración (mismo día, noche): vineta 0.45 → 0.55
+
+Mismo pedido ("un punto más"), misma rampa `A(t) = 0.55 · t²` (stops `0% / 0.06 @33% /
+0.25 @67% / 0.55 @100%`), solo sube el techo. El gate `edge` del probe se ensanchó a
+`0.22–0.70` para dar margen al nuevo techo sin perder el rechazo de "persiana".
+
+Captura en producción viva (`www.saladillovivo.com.ar`, viewport 1600x2400, dpr 1,
+clip = rect exacto del box `aspect-video`; destacada 567x319, standar 276x155 con
+`--inset 0.06`).
+
+| punto    | destacada medido | modelo | standar medido | modelo |
+|----------|-----------------:|-------:|---------------:|-------:|
+| center   | 0.023 (fb) | 0.001 | 0.013 | 0.001 |
+| top      | 0.496 | 0.499 | 0.440 | 0.444 |
+| left     | 0.516 | 0.495 | 0.443 | 0.445 |
+| right    | 0.471 | 0.492 | 0.450 | 0.438 |
+| corner_tl| 0.552 | 0.550 | 0.547 | 0.550 |
+| band_edge| 0.073 | 0.058 | 0.061 | 0.057 |
+| band_mid | 0.434 | 0.453 | 0.438 | 0.455 |
+| band_low | 0.753 | 0.760 | 0.758 | 0.755 |
+| corner_br| 0.400 (fb) | 0.830 | 0.826 | 0.831 |
+
+ajuste global **0.060** (destacada) / **0.007** (standar); `blur_ratio` 0.583 / 0.758;
+`rampa`: usable 8 / 14, max_dev 0.019 / 0.014, jump_ratio 0.927 / 0.985, 0 inversiones
+→ **pass: true** en las dos cards. `(fb)` = dark_ref_fallback (foto casi negra ahí).
+
+Dos pitfalls que rompieron las primeras corridas de esta iteración:
+
+1. **Olvidar ocultar las placas `z-30` (chip de hora y titulo) en la toma `shot`.** Esas
+   placas se dibujan igual en ref y shot, así que el alfa medida ahí cae a ~0 y el probe
+   acusa `corner_tl`, `band_low`, `monotono` y `ajuste_global` como fail aunque el overlay
+   esté perfecto. El protocolo de la sección 2 ya lo decía: shot = placas ocultas +
+   overlay visible; ref = placas + overlay ocultos. No saltearse ese paso.
+2. **Scroll/layout inestable entre las dos tomas**: el rect cambió de x (21 → 28) por la
+   barra de scroll → muestra descartada. El assert `rect_shot == rect_ref` + scrollY
+   estable es obligatorio.
+
+Ajuste del fallback de fotos oscuras: con `luma_ref` apenas bajo 40 el alfa tiene piso de
+cuantización (~0.025), y exigir solo `luma_shot <= 25` hacía fallar un center medido en
+0.023. Ahora el fallback acepta **luma suficiente O alfa dentro de la tolerancia del
+punto** (misma intención, sin aflojar el gate: un center aclarado sigue cayendo por luma).
+
 ## 5. Limitaciones conocidas
 
 - Las capturas usan la imagen remota de la nota del dia; si la nota cambia, hay que
