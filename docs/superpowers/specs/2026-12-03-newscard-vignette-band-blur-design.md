@@ -15,7 +15,9 @@ que es donde más se nota.
 El texto solo vive en la franja inferior. Ese es el único lugar donde hace falta contraste
 fuerte, y ahí se concentra el overlay:
 
-1. **Vineta radial elíptica suave** (`closest-side`, center): `0 → 0.35`. Da marco, no tapa.
+1. **Vineta radial elíptica suave** (`closest-side`, center): rampa ease-in
+   `A(t) = 0.45 · t²` — `0` al centro, `0.05` al 33% del radio, `0.20` al 67% y
+   `0.45` en bordes y esquinas. Da marco sin tapa y sin rodillas visibles.
 2. **Faja inferior** (`linear-gradient(to top)`): `0.80` en el borde de abajo → `0.38` al 17 %
    de la altura → `transparent` al **33 %**. Los costados y la parte superior quedan livianos.
 3. **Blur en la misma faja**: `backdrop-filter: blur(4px)` (destacada) / `blur(3px)` (estándar),

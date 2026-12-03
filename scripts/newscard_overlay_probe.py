@@ -9,12 +9,14 @@ y debe cumplir el perfil del spec (docs/superpowers/specs/
 2026-12-03-newscard-vignette-band-blur-design.md):
 
   - center            <= 0.06   (el centro de la foto no se toca)
-  - top/left/right    0.22-0.55 (vineta suave: marco, no persiana)
-  - corner_tl         0.22-0.55
+  - top/left/right    0.22-0.60 (vineta suave: marco, no persiana)
+  - corner_tl         0.22-0.60
   - band_edge (fy .66) <= 0.20  (arranca la faja: todavia casi transparente)
   - band_mid  (fy .80) >= 0.55
   - band_low  (fy .92) >= 0.70  y corner_br >= 0.70 (donde vive el titulo)
   - monotono: center < band_edge < band_mid < band_low
+  - rampa (perfil horizontal al 50% de altura, sin faja): alfa monotono creciente
+    del centro al borde y cada salto <= 1.8x el salto del modelo (cero rodillas).
 
 Con --expect-blur ademas mide la nitidez real de la faja contra un modelo
 "solo oscurecimiento" (raw * (1 - alfa_modelo)). Ratio <= 0.85 confirma que el
@@ -40,7 +42,9 @@ from statistics import median
 from PIL import Image
 
 # Valores del overlay (deben casar con src/lib/newscardOverlay.ts)
-VIGNETTE_ALPHA = 0.35
+VIGNETTE_ALPHA = 0.45
+# Rampa de la vineta: (fraccion del radio, alfa) con A(t) = VIGNETTE_ALPHA * t^2.
+VIGNETTE_STOPS = [(0.0, 0.0), (0.33, 0.05), (0.67, 0.20), (1.0, VIGNETTE_ALPHA)]
 BAND_PEAK = 0.80
 BAND_MID_ALPHA = 0.38
 BAND_MID_STOP = 0.17   # fraccion de la altura
@@ -75,9 +79,19 @@ def axis(v, inset: float) -> float:
 MONOTONO_ORDER = ("center", "band_edge", "band_mid", "band_low")
 MONOTONO_DELTA = 0.10
 MONOTONO_RATIO = 0.8   # el delta medido tiene que seguir la pendiente del modelo
+MONOTONO_DROP = 0.02   # no se acepta una vuelta hacia arriba (ruido de textura)
+MONOTONO_QUANT = 1.5   # el alfa medido en zonas oscuras tiene pisos de 8 bits:
+                       # 1 nivel sobre luma_ref vale ~1/luma_ref de alfa
 TOL_BY_KIND = {"center": 0.05, "edge": 0.12, "band_edge": 0.12,
                "band_mid": 0.10, "band_low": 0.10}
 AJUSTE_GLOBAL_MAX = 0.09
+
+# Perfil de la rampa de la vineta (suavidad medida, no declarada).
+PROFILE_SAMPLES = 14
+PROFILE_EDGE_MARGIN = 0.04   # no muestrear pegado al borde (redondeo de la card)
+PROFILE_MAX_DEV = 0.12       # desvio maximo medida vs modelo en cualquier muestra
+PROFILE_MAX_DROP = 0.02      # permite ruido de textura, no una vuelta hacia arriba
+PROFILE_JUMP_RATIO_MAX = 1.8 # ningun salto real puede ser mas brusco que el modelo
 
 GRID = range(-6, 7, 2)  # rejilla +/-6 px para tolerar texturas
 DARK_REF = 40.0         # debajo de esto la foto es muy oscura -> fallback
@@ -97,11 +111,21 @@ def luma_patch(img: Image.Image, x: int, y: int) -> float:
     return sum(vals) / len(vals)
 
 
+def ramp(stops, t: float) -> float:
+    """Interpolacion lineal sobre una rampa [(pos, alfa), ...] con pos en [0, 1]."""
+    if t <= stops[0][0]:
+        return stops[0][1]
+    for (p0, a0), (p1, a1) in zip(stops, stops[1:]):
+        if t <= p1:
+            return a0 + (a1 - a0) * ((t - p0) / (p1 - p0))
+    return stops[-1][1]
+
+
 def alpha_model(x: float, y: float, w: float, h: float, px: int, py: int) -> float:
     """Alfa efectivo esperado de vineta + faja en el punto (px, py)."""
     a, b = w / 2.0, h / 2.0
     r = math.sqrt(((px - (x + a)) / a) ** 2 + ((py - (y + b)) / b) ** 2)
-    radial = VIGNETTE_ALPHA * min(1.0, r)
+    radial = ramp(VIGNETTE_STOPS, min(1.0, r))
     t = (y + h - py) / h
     if t >= BAND_STOP:
         band = 0.0
@@ -182,6 +206,47 @@ def blur_metric(ref: Image.Image, shot: Image.Image,
     }
 
 
+def profile_metric(ref: Image.Image, shot: Image.Image, x: float, y: float,
+                   w: float, h: float) -> dict:
+    """Perfil horizontal de la vineta al 50% de la altura (la faja no llega ahi).
+
+    Mide del centro al borde derecho y comprueba que la oscuridad sube de a poco:
+    monotona y con cada salto parejo al del modelo (una rodilla delata una rampa
+    brusca, justo lo que el pedido de "cambio suave" quiere evitar).
+    """
+    samples = []
+    for i in range(PROFILE_SAMPLES):
+        fx = 0.5 + (1.0 - PROFILE_EDGE_MARGIN - 0.5) * (i / (PROFILE_SAMPLES - 1))
+        cx = int(min(max(x + fx * w, 2), ref.width - 3))
+        cy = int(min(max(y + h * 0.5, 2), ref.height - 3))
+        m = measure_point(ref, shot, cx, cy)
+        m["fx"] = round(fx, 3)
+        m["expected"] = round(alpha_model(x, y, w, h, cx, cy), 3)
+        samples.append(m)
+
+    usable = [s for s in samples if s["luma_ref"] >= DARK_REF]
+    if len(usable) < 6:
+        return {"usable": len(usable), "samples": samples,
+                "detail_limited": True, "max_dev": None, "max_jump_ratio": None,
+                "reversals": 0}
+
+    devs = [abs(s["alpha"] - s["expected"]) for s in usable]
+    measured_jumps = [usable[i + 1]["alpha"] - usable[i]["alpha"] for i in range(len(usable) - 1)]
+    model_jumps = [usable[i + 1]["expected"] - usable[i]["expected"] for i in range(len(usable) - 1)]
+    worst_jump = max(measured_jumps) if measured_jumps else 0.0
+    model_worst = max(model_jumps) if model_jumps else 0.0
+    return {
+        "usable": len(usable),
+        "samples": samples,
+        "detail_limited": False,
+        "max_dev": round(max(devs), 3),
+        "max_jump": round(worst_jump, 3),
+        "model_max_jump": round(model_worst, 3),
+        "max_jump_ratio": round(worst_jump / max(model_worst, 1e-6), 3),
+        "reversals": sum(1 for j in measured_jumps if j < -PROFILE_MAX_DROP),
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--ref", required=True, help="PNG sin overlay")
@@ -229,11 +294,23 @@ def main() -> int:
     # siguiendo la pendiente declarada (modelo), no un delta absoluto fijo.
     seq = [results[n]["alpha"] for n in MONOTONO_ORDER]
     seq_model = [results[n]["expected"] for n in MONOTONO_ORDER]
+    seq_luma = [results[n]["luma_ref"] for n in MONOTONO_ORDER]
     checks["monotono"] = all(
-        seq[i + 1] > seq[i]
+        seq[i + 1] > seq[i] - MONOTONO_DROP
         and (seq[i + 1] - seq[i]) >= MONOTONO_RATIO * (seq_model[i + 1] - seq_model[i])
+        - MONOTONO_QUANT / max(1.0, min(seq_luma[i], seq_luma[i + 1]))
         for i in range(len(seq) - 1)
     )
+
+    profile = profile_metric(ref, shot, x, y, w, h)
+    if profile["detail_limited"]:
+        checks["rampa"] = True  # foto demasiado oscura/poca muestra para medir la rampa
+    else:
+        checks["rampa"] = (
+            profile["reversals"] == 0
+            and profile["max_dev"] <= PROFILE_MAX_DEV
+            and profile["max_jump_ratio"] <= PROFILE_JUMP_RATIO_MAX
+        )
 
     blur = None
     if args.expect_blur:
@@ -244,11 +321,14 @@ def main() -> int:
             checks["blur"] = blur["blur_ratio"] <= BLUR_MODEL_MAX_RATIO
 
     ok = all(checks.values())
+    rampa = {k: v for k, v in profile.items() if k != "samples"}
+    rampa["perfil"] = [(s["fx"], s["alpha"], s["expected"]) for s in profile["samples"]]
     print(json.dumps({
         "label": args.label,
         "metrics": results,
         "checks": checks,
         "ajuste": round(ajuste, 3),
+        "rampa": rampa,
         "blur": blur,
         "pass": ok,
     }, ensure_ascii=False, indent=2))

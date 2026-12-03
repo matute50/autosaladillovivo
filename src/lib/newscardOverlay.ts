@@ -7,15 +7,28 @@ import type { CSSProperties } from 'react';
  * oscurecimiento fuerte ocurre ONLY ahi: una faja corta (33% de la altura) que
  * llega a 0.80 de negro en el borde inferior, y encima un blur recortado con
  * mask-image para que el detalle de la foto no compita con las letras.
- * El resto de la imagen (costados y parte superior) solo lleva una vineta
- * radial eliptica muy suave (0.35), que da marco sin tapar la foto.
+ * El resto de la imagen (costados y parte superior) lleva una vineta radial
+ * eliptica con rampa ease-in (A = 0.45 * t^2): apenas 0.05 de negro al 33% del
+ * radio y 0.45 en bordes/esquinas, así el marco cierra sin bandas visibles.
  *
  * Spec: docs/superpowers/specs/2026-12-03-newscard-vignette-band-blur-design.md
  * Verificacion pixel a pixel: scripts/newscard_overlay_probe.py
  */
 
 /** Alfa de negro de la vineta radial en los puntos medios de los 4 bordes. */
-export const VIGNETTE_ALPHA = 0.35;
+export const VIGNETTE_ALPHA = 0.45;
+
+/**
+ * Rampa de la vineta, en % del radio (100% = lado mas corto de la elipse).
+ * Los alfas siguen A(t) = VIGNETTE_ALPHA * t^2: arranque plano en el centro y
+ * subida progresiva hacia los bordes, sin rodillas (eso es "cambio suave").
+ */
+export const VIGNETTE_STOPS: ReadonlyArray<{ at: number; alpha: number }> = [
+  { at: 0, alpha: 0 },
+  { at: 33, alpha: 0.05 },
+  { at: 67, alpha: 0.2 },
+  { at: 100, alpha: VIGNETTE_ALPHA },
+];
 
 /** Alfa de la faja inferior: pico en el borde de abajo, rampa hasta transparentar. */
 export const BAND_PEAK = 0.80;
@@ -33,10 +46,13 @@ export const BLUR_MASK_STOPS = { full: 0, strong: 14, soft: 24, none: 34 };
 /** Las 3 capas van debajo del chip de hora, el play y el titulo (todos z-30). */
 export const OVERLAY_LAYER_CLASS = 'absolute inset-0 pointer-events-none z-20';
 
-const rgba = (alpha: number) => `rgba(0, 0, 0, ${alpha.toFixed(2)})`;
+const rgba = (alpha: number) =>
+  alpha === 0 ? 'rgba(0, 0, 0, 0)' : `rgba(0, 0, 0, ${alpha.toFixed(2)})`;
 
 export const vignetteStyle: CSSProperties = {
-  background: `radial-gradient(ellipse closest-side at center, transparent 0%, ${rgba(VIGNETTE_ALPHA)} 100%)`,
+  background: `radial-gradient(ellipse closest-side at center, ${VIGNETTE_STOPS.map(
+    (stop) => `${rgba(stop.alpha)} ${stop.at}%`
+  ).join(', ')})`,
 };
 
 export const bandStyle: CSSProperties = {

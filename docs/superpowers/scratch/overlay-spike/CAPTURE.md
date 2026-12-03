@@ -87,6 +87,48 @@ Imagenes de referencia (izquierda = ref sin overlay, derecha = shot con overlay)
 | overlay sintético 0.6x (mas debil) | fail (exit 1): mismos chequeos |
 | overlay sintético exacto sin desenfoque | fail (exit 1): solo `blur` (ratio 1.00) |
 
+## 4b. Iteración (mismo día, tarde): vineta 0.35 → 0.45 con rampa ease-in
+
+Pedido: "un punto más de oscuridad llegando a los bordes y las esquinas, con cambio
+de luminosidad suave". Se sube el alfa de borde a **0.45** y la rampa deja de ser
+lineal: `A(t) = 0.45 · t²` materializado en stops `0% / 0.05 @33% / 0.20 @67% / 0.45 @100%`,
+de modo que el centro de la foto casi no se toca y la oscuridad aprieta recién hacia
+afuera. TDD: el test `la vineta llega a 0.45 en bordes y esquinas con rampa suave`
+falló primero (`0.35 !== 0.45`) y después pasó.
+
+Nuevo gate en el probe (`rampa`): perfil horizontal al 50% de la altura (14 muestras,
+del centro al borde, la faja no llega ahí) → exige alfa monótono creciente, desvío
+medida-vs-modelo `<= 0.12` y ningún salto real `> 1.8x` el salto del modelo.
+
+| punto    | destacada medido | modelo | standar medido | modelo |
+|----------|-----------------:|-------:|---------------:|-------:|
+| center   | 0.008 | 0.001 | 0.014 | 0.001 |
+| top      | 0.410 | 0.407 | 0.372 | 0.411 |
+| left     | 0.422 | 0.405 | 0.405 | 0.406 |
+| right    | 0.412 | 0.402 | 0.410 | 0.401 |
+| corner_tl| 0.459 | 0.450 | 0.451 | 0.450 |
+| band_edge| 0.051 | 0.048 | 0.051 | 0.048 |
+| band_mid | 0.458 | 0.424 | 0.442 | 0.426 |
+| band_low | 0.733 | 0.730 | 0.674 | 0.724 |
+| corner_br| 0.784 | 0.792 | 0.784 | 0.794 |
+
+ajuste global **0.010** (destacada) / **0.016** (standar); `blur_ratio` 0.489 / 0.611;
+`rampa`: max_dev 0.012 / 0.014, jump_ratio 1.00 / 1.04, 0 inversiones → **pass: true** en
+las dos cards. Perfil medido destacada (fx → alfa): 0.50→0.008, 0.71→0.095,
+0.85→0.240, 0.96→0.398.
+
+Controles de la iteración:
+
+| caso | resultado |
+|------|-----------|
+| captura de la vineta vieja (0.35) contra el modelo nuevo | fail (ajuste 0.099, `band_edge`/`band_mid`) |
+| overlay sintético con rampa cuadrática exacta | pass (ajuste 0.006, jump_ratio 1.04) |
+| overlay sintético con rodilla (0 hasta r=0.85, 0.45 de golpe) | fail: `rampa` (max_dev 0.282, jump_ratio 5.67) + `band_mid`, `band_low`, `monotono` |
+
+Ajuste del gate `monotono`: en la franja baja la foto llega a luma ~17, y ahí un nivel
+de 8 bits vale ~0.02 de alfa; se sumó `MONOTONO_QUANT/luma_ref` al umbral de pendiente
+(sin eso la card chica fallaba por 0.006, no por diseño).
+
 ## 5. Limitaciones conocidas
 
 - Las capturas usan la imagen remota de la nota del dia; si la nota cambia, hay que

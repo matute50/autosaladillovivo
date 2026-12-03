@@ -5,6 +5,7 @@ const path = require('node:path');
 
 const {
   VIGNETTE_ALPHA,
+  VIGNETTE_STOPS,
   BAND_PEAK,
   BAND_MID_ALPHA,
   BAND_MID_STOP,
@@ -18,13 +19,30 @@ const {
 } = require('../../scratch/tsc-out/newscardOverlay.js');
 
 // Spec: docs/superpowers/specs/2026-12-03-newscard-vignette-band-blur-design.md
-// Vineta radial elliptica MUY suave: 0 en el centro, 35% de negro en los bordes
-// (antes era 0.95). El oscurecimiento fuerte queda solo en la faja de abajo.
-test('la vineta global es suave: alpha 0.35 en el borde, cero al centro', () => {
-  assert.equal(VIGNETTE_ALPHA, 0.35);
+// Vineta radial eliptica: cero al centro y 0.45 de negro en bordes/esquinas (antes
+// 0.35). La rampa es un ease-in quadratic (A = 0.45 * t^2) para que el aumento de
+// oscuridad no tenga rodillas ni bandas visibles.
+test('la vineta llega a 0.45 en bordes y esquinas con rampa suave', () => {
+  assert.equal(VIGNETTE_ALPHA, 0.45);
+  const stops = VIGNETTE_STOPS;
+  assert.equal(stops[0].at, 0);
+  assert.equal(stops[0].alpha, 0);
+  assert.equal(stops[stops.length - 1].alpha, VIGNETTE_ALPHA);
+  assert.equal(stops[stops.length - 1].at, 100);
+  for (let i = 1; i < stops.length; i++) {
+    assert.ok(stops[i].at > stops[i - 1].at, 'los stops tienen que avanzar');
+    assert.ok(stops[i].alpha > stops[i - 1].alpha, 'la oscuridad tiene que crecer sin saltos');
+    const t = stops[i].at / 100;
+    const ideal = VIGNETTE_ALPHA * t * t;
+    assert.ok(
+      Math.abs(stops[i].alpha - ideal) <= 0.02,
+      `stop ${stops[i].at}% vale ${stops[i].alpha} y la rampa suave pide ~${ideal.toFixed(3)}`
+    );
+  }
   assert.equal(
     vignetteStyle.background,
-    'radial-gradient(ellipse closest-side at center, transparent 0%, rgba(0, 0, 0, 0.35) 100%)'
+    'radial-gradient(ellipse closest-side at center, rgba(0, 0, 0, 0) 0%, ' +
+      'rgba(0, 0, 0, 0.05) 33%, rgba(0, 0, 0, 0.20) 67%, rgba(0, 0, 0, 0.45) 100%)'
   );
 });
 
