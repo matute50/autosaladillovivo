@@ -73,7 +73,7 @@ const FarmaciaOverlay = () => {
                             <div className="flex items-center gap-3">
                                 <Cross
                                     size={44}
-                                    className="text-emerald-400 drop-shadow-[0_0_12px_rgba(52,211,153,0.55)]"
+                                    className="text-emerald-400 drop-shadow-[0_0_12px_rgba(52,211,153,0.55)] farmacia-cross-anim"
                                 />
                                 <div className="flex flex-col">
                                     <h2 className={cn("text-xl md:text-2xl font-black uppercase tracking-tight",

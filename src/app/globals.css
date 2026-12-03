@@ -457,15 +457,18 @@
   }
 }
 
+/* Pulso de tono de la cruz de farmacia: emerald-600 -> teal-300 -> green-400.
+   Barrido real de matiz (29 grados) y 2.9x de luminancia; con emerald-500 -> emerald-300
+   el cambio era de solo 13 grados y 1.8x y no se notaba a 3 m frente a la tele. */
 @keyframes farmacia-cross-green {
 
   0%,
   100% {
-    color: #10b981;
+    color: #059669;
   }
 
   33% {
-    color: #6ee7b7;
+    color: #5eead4;
   }
 
   66% {
@@ -473,14 +476,16 @@
   }
 }
 
-/* Cruz de farmacia del header: cambia de tono de verde solo en el borde de la cruz. */
+/* Cruz de farmacia (header y overlay): cambia de tono de verde solo en el borde de la cruz. */
 .farmacia-cross-anim {
-  animation: farmacia-cross-green 4s ease-in-out infinite;
+  animation: farmacia-cross-green 2.8s ease-in-out infinite;
 }
 
+/* El pulso es solo color, no movimiento: con reduccion de movimiento conviene igual
+   pero mas lento (un ciclo cada 8 s), en vez de apagarlo y dejar la cruz muerta. */
 @media (prefers-reduced-motion: reduce) {
   .farmacia-cross-anim {
-    animation: none;
+    animation-duration: 8s;
   }
 }
 
