@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:frontend": "tsc src/lib/farmaciaCache.ts --outDir scratch/tsc-out --module commonjs --target es2020 --strict && node --test tests/frontend/*.test.cjs"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.15",
