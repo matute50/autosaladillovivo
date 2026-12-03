@@ -16,8 +16,10 @@ El texto solo vive en la franja inferior. Ese es el único lugar donde hace falt
 fuerte, y ahí se concentra el overlay:
 
 1. **Vineta radial elíptica suave** (`closest-side`, center): rampa ease-in
-   `A(t) = 0.45 · t²` — `0` al centro, `0.05` al 33% del radio, `0.20` al 67% y
-   `0.45` en bordes y esquinas. Da marco sin tapa y sin rodillas visibles.
+   `A(t) = 0.55 · t²` — `0` al centro, `0.06` al 33% del radio, `0.25` al 67% y
+   `0.55` en bordes y esquinas. Da marco sin tapa y sin rodillas visibles.
+   (Calibración por pasos del usuario: `0.35` → `0.45` → `0.55`, siempre manteniendo
+   la misma forma cuadrática para que el cambio de luminosidad siga siendo suave.)
 2. **Faja inferior** (`linear-gradient(to top)`): `0.80` en el borde de abajo → `0.38` al 17 %
    de la altura → `transparent` al **33 %**. Los costados y la parte superior quedan livianos.
 3. **Blur en la misma faja**: `backdrop-filter: blur(4px)` (destacada) / `blur(3px)` (estándar),
@@ -69,7 +71,7 @@ Blur comprobado (nitidez real ÷ nitidez esperada si solo se oscureciera):
 ## Criterios del probe (los que fallan si alguien vuelve a endurecer el overlay)
 
 - `center ≤ 0.06`
-- `top/left/right/corner_tl` entre **0.22 y 0.55** (techo: la vineta no puede volver a ser persiana)
+- `top/left/right/corner_tl` entre **0.22 y 0.70** (techo: la vineta no puede volver a ser persiana)
 - `band_edge ≤ 0.20`, `band_mid ≥ 0.55`, `band_low ≥ 0.70`, `corner_br ≥ 0.70`
 - monotono hacia abajo: `center < band_edge < band_mid < band_low` (Δ ≥ 0.10)
 - `--expect-blur`: nitidez real de la faja ≤ 0.85 × modelo "solo oscurecimiento"

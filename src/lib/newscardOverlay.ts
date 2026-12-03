@@ -8,15 +8,15 @@ import type { CSSProperties } from 'react';
  * llega a 0.80 de negro en el borde inferior, y encima un blur recortado con
  * mask-image para que el detalle de la foto no compita con las letras.
  * El resto de la imagen (costados y parte superior) lleva una vineta radial
- * eliptica con rampa ease-in (A = 0.45 * t^2): apenas 0.05 de negro al 33% del
- * radio y 0.45 en bordes/esquinas, así el marco cierra sin bandas visibles.
+ * eliptica con rampa ease-in (A = 0.55 * t^2): apenas 0.06 de negro al 33% del
+ * radio y 0.55 en bordes/esquinas, así el marco cierra sin bandas visibles.
  *
  * Spec: docs/superpowers/specs/2026-12-03-newscard-vignette-band-blur-design.md
  * Verificacion pixel a pixel: scripts/newscard_overlay_probe.py
  */
 
 /** Alfa de negro de la vineta radial en los puntos medios de los 4 bordes. */
-export const VIGNETTE_ALPHA = 0.45;
+export const VIGNETTE_ALPHA = 0.55;
 
 /**
  * Rampa de la vineta, en % del radio (100% = lado mas corto de la elipse).
@@ -25,8 +25,8 @@ export const VIGNETTE_ALPHA = 0.45;
  */
 export const VIGNETTE_STOPS: ReadonlyArray<{ at: number; alpha: number }> = [
   { at: 0, alpha: 0 },
-  { at: 33, alpha: 0.05 },
-  { at: 67, alpha: 0.2 },
+  { at: 33, alpha: 0.06 },
+  { at: 67, alpha: 0.25 },
   { at: 100, alpha: VIGNETTE_ALPHA },
 ];
 

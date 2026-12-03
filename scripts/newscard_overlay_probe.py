@@ -9,8 +9,8 @@ y debe cumplir el perfil del spec (docs/superpowers/specs/
 2026-12-03-newscard-vignette-band-blur-design.md):
 
   - center            <= 0.06   (el centro de la foto no se toca)
-  - top/left/right    0.22-0.60 (vineta suave: marco, no persiana)
-  - corner_tl         0.22-0.60
+  - top/left/right    0.22-0.70 (vineta suave: marco, no persiana)
+  - corner_tl         0.22-0.70
   - band_edge (fy .66) <= 0.20  (arranca la faja: todavia casi transparente)
   - band_mid  (fy .80) >= 0.55
   - band_low  (fy .92) >= 0.70  y corner_br >= 0.70 (donde vive el titulo)
@@ -42,9 +42,9 @@ from statistics import median
 from PIL import Image
 
 # Valores del overlay (deben casar con src/lib/newscardOverlay.ts)
-VIGNETTE_ALPHA = 0.45
+VIGNETTE_ALPHA = 0.55
 # Rampa de la vineta: (fraccion del radio, alfa) con A(t) = VIGNETTE_ALPHA * t^2.
-VIGNETTE_STOPS = [(0.0, 0.0), (0.33, 0.05), (0.67, 0.20), (1.0, VIGNETTE_ALPHA)]
+VIGNETTE_STOPS = [(0.0, 0.0), (0.33, 0.06), (0.67, 0.25), (1.0, VIGNETTE_ALPHA)]
 BAND_PEAK = 0.80
 BAND_MID_ALPHA = 0.38
 BAND_MID_STOP = 0.17   # fraccion de la altura
@@ -161,7 +161,7 @@ def point_ok(name: str, kind: str, m: dict) -> bool:
         return m["luma_shot"] <= limit
     lo, hi = {
         "center": (None, 0.06),
-        "edge": (0.22, 0.55),
+        "edge": (0.22, 0.70),
         "band_edge": (None, 0.20),
         "band_mid": (0.40, None),
         "band_low": (0.65, None),

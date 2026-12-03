@@ -19,11 +19,11 @@ const {
 } = require('../../scratch/tsc-out/newscardOverlay.js');
 
 // Spec: docs/superpowers/specs/2026-12-03-newscard-vignette-band-blur-design.md
-// Vineta radial eliptica: cero al centro y 0.45 de negro en bordes/esquinas (antes
-// 0.35). La rampa es un ease-in quadratic (A = 0.45 * t^2) para que el aumento de
-// oscuridad no tenga rodillas ni bandas visibles.
-test('la vineta llega a 0.45 en bordes y esquinas con rampa suave', () => {
-  assert.equal(VIGNETTE_ALPHA, 0.45);
+// Vineta radial eliptica: cero al centro y 0.55 de negro en bordes/esquinas (antes
+// 0.45, y antes 0.35). La rampa es un ease-in quadratic (A = 0.55 * t^2) para que el
+// aumento de oscuridad no tenga rodillas ni bandas visibles.
+test('la vineta llega a 0.55 en bordes y esquinas con rampa suave', () => {
+  assert.equal(VIGNETTE_ALPHA, 0.55);
   const stops = VIGNETTE_STOPS;
   assert.equal(stops[0].at, 0);
   assert.equal(stops[0].alpha, 0);
@@ -42,7 +42,7 @@ test('la vineta llega a 0.45 en bordes y esquinas con rampa suave', () => {
   assert.equal(
     vignetteStyle.background,
     'radial-gradient(ellipse closest-side at center, rgba(0, 0, 0, 0) 0%, ' +
-      'rgba(0, 0, 0, 0.05) 33%, rgba(0, 0, 0, 0.20) 67%, rgba(0, 0, 0, 0.45) 100%)'
+      'rgba(0, 0, 0, 0.06) 33%, rgba(0, 0, 0, 0.25) 67%, rgba(0, 0, 0, 0.55) 100%)'
   );
 });
 
