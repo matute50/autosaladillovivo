@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils';
  */
 const FarmaciaOverlay = () => {
     const { isFarmaciaOverlayOpen, closeFarmaciaOverlay } = useFarmaciaUIStore();
-    const { farmacia, loading, refrescar } = useFarmaciaTurno();
+    const { farmacia, loading } = useFarmaciaTurno();
     const isDarkTheme = useNewsStore(state => state.isDarkTheme);
 
     // "HOY" cuando la fila corresponde al dia actual, si no la fecha leida en es-AR.
@@ -64,7 +64,7 @@ const FarmaciaOverlay = () => {
                     className={cn(
                         "absolute top-0 left-0 w-full h-full z-[60] pointer-events-auto",
                         "backdrop-blur-sm border-b border-emerald-500/30",
-                        isDarkTheme ? "bg-black/50" : "bg-white/50"
+                        isDarkTheme ? "bg-black/60" : "bg-white/60"
                     )}
                 >
                     <div className="p-4 md:p-6 h-full flex flex-col">
@@ -111,7 +111,7 @@ const FarmaciaOverlay = () => {
                                     initial={{ opacity: 0, scale: 0.95 }}
                                     animate={{ opacity: 1, scale: 1 }}
                                     className={cn(
-                                        "px-6 py-4 rounded-2xl border",
+                                        "px-6 py-4 rounded-2xl border backdrop-blur-md",
                                         "border-emerald-500/30",
                                         isDarkTheme ? "bg-emerald-500/10" : "bg-emerald-500/5",
                                         "shadow-[0_0_30px_rgba(52,211,153,0.25)]"
@@ -126,9 +126,9 @@ const FarmaciaOverlay = () => {
 
                             <div className="flex flex-col gap-2 items-center">
                                 {datoDeHoy && farmacia?.direccion && (
-                                    <div className={cn("flex items-center gap-2 text-base md:text-lg font-semibold",
+                                    <div className={cn("flex items-center gap-2 text-lg md:text-2xl font-semibold",
                                         isDarkTheme ? "text-gray-200" : "text-gray-800")}>
-                                        <MapPin size={20} className="text-emerald-400 flex-shrink-0" />
+                                        <MapPin size={24} className="text-emerald-400 flex-shrink-0" />
                                         <span>{farmacia.direccion}</span>
                                     </div>
                                 )}
@@ -136,10 +136,10 @@ const FarmaciaOverlay = () => {
                                 {datoDeHoy && farmacia?.telefono && (
                                     <a
                                         href={telEnlace(farmacia.telefono)}
-                                        className={cn("flex items-center gap-2 text-xl md:text-2xl font-bold",
+                                        className={cn("flex items-center gap-2 text-2xl md:text-3xl font-bold",
                                             "text-emerald-400 hover:text-emerald-300 transition-colors")}
                                     >
-                                        <Phone size={22} className="flex-shrink-0" />
+                                        <Phone size={26} className="flex-shrink-0" />
                                         <span>{farmacia.telefono}</span>
                                     </a>
                                 )}
@@ -176,15 +176,7 @@ const FarmaciaOverlay = () => {
                                 {farmacia?.actualizado_at && (
                                     <span>Actualizado {horaActualizacion(farmacia.actualizado_at)}</span>
                                 )}
-                                {farmacia?.fuente && <span>Fuente: {farmacia.fuente}</span>}
                             </span>
-                            <button
-                                onClick={refrescar}
-                                className={cn("underline underline-offset-2",
-                                    isDarkTheme ? "hover:text-white" : "hover:text-black")}
-                            >
-                                Actualizar
-                            </button>
                         </div>
                     </div>
                 </motion.div>
