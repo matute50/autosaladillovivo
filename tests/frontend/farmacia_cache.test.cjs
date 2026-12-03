@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
+  CACHE_KEY,
   CACHE_FLOOR_MS,
   RETRY_TTL_MS,
   CACHE_MAX_TTL_MS,
@@ -10,6 +11,12 @@ const {
   parseEntry,
   cacheAction,
 } = require('../../scratch/tsc-out/farmaciaCache.js');
+
+// La clave debe ser la v2 completa: una clave cortada o un marcador en el
+// source deja la cache escribiendose en un rincon que nadie vuelve a leer.
+test('la clave de cache es la v2 del spec, entera', () => {
+  assert.equal(CACHE_KEY, 'saladillovivo_farmacia_turno_cache_v2');
+});
 
 // Todo en hora local del dia 2026-12-02.
 const at = (h, m = 0, s = 0) => new Date(2026, 11, 2, h, m, s);

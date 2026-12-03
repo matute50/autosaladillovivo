@@ -9,7 +9,7 @@
  * con `node --test` sin dependencias de front.
  */
 
-export const CACHE_KEY='***';
+export const CACHE_KEY='saladillovivo_farmacia_turno_cache_v2';
 export const SHIFT_HOUR = 8;
 export const CACHE_FLOOR_MS = 60_000;
 export const RETRY_TTL_MS = 30 * 60_000;
