@@ -8,6 +8,7 @@ import { SlideMedia } from '@/lib/types';
 import { format } from 'date-fns';
 import { useNewsPlayerStore } from '@/store/useNewsPlayerStore';
 import { cn, getHighResolutionImageUrl } from '@/lib/utils';
+import { overlayLayers } from '@/lib/newscardOverlay';
 import { usePlayerStore } from '@/store/usePlayerStore';
 import { useVolumeStore } from '@/store/useVolumeStore';
 
@@ -211,15 +212,18 @@ const NewsCard: React.FC<NewsCardProps> = ({ newsItem, index = 0, className = ''
           unoptimized={true} 
           onError={(e) => { (e.target as HTMLImageElement).src = '/placeholder.jpg'; }}
         />
-        {/* Viñeta radial elíptica uniforme (closest-side): alfa 0 en el centro
-            geométrico y 95% de negro en los puntos medios de los 4 bordes y las
-            esquinas. Un solo gradiente reemplaza a la viñeta circular + los dos
-            gradientes lineales (spec: docs/superpowers/specs/
-            2026-12-03-newscard-radial-overlay-design.md). */}
-        <div
-          className="absolute inset-0 pointer-events-none z-20"
-          style={{ background: "radial-gradient(ellipse closest-side at center, transparent 0%, rgba(0, 0, 0, 0.95) 100%)" }}
-        />
+        {/* Overlay en 3 capas (spec: docs/superpowers/specs/
+            2026-12-03-newscard-vignette-band-blur-design.md):
+            1) vineta radial eliptica suave (0.35) solo para dar marco,
+            2) faja linear de 33% de la altura que llega a 0.80 de negro en el
+               borde inferior, donde vive el titulo,
+            3) blur recortado con mask-image sobre esa misma faja, para que el
+               detalle de la foto no compita con las letras.
+            Valores y umbrales verificados pixel a pixel con
+            scripts/newscard_overlay_probe.py. */}
+        {overlayLayers(isFeatured).map((layer, i) => (
+          <div key={i} className={layer.className} style={layer.style} />
+        ))}
 
         {createdAt && (
           <div className="absolute top-3 left-3 z-30">

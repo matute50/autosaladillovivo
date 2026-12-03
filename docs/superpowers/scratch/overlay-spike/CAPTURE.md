@@ -10,12 +10,9 @@ de verdad se dibujan asi en el build de produccion, comparando dos screenshots d
 rm -rf .next && npm run build && npm run start   # http://localhost:3000
 ```
 
-URLs de forzados (ver `src/app/page.tsx`):
-
-- `/?ov=off` / `/?ov=on` — overlay global apagado/encendido.
-- `/?s=1` — fuerzan la variante chica (**standar**, 276px de ancho en viewport de 1920px);
-  sin parametro queda la **destacada** (567px).
-- Agregue un param nuevo (`?ov=`, `?s=`) solo para poder capturar las dos variantes.
+No hace falta ningun flag: la pagina ya renderiza las dos variantes a la vez (una
+`destacada` de 567px y las `standar` de 276px en viewport de 1920px). `?d=1` / `?s=1`
+son solo query strings para romper cache entre capturas.
 
 ## 2. Captura: scopeada al `<article>` de la card
 
