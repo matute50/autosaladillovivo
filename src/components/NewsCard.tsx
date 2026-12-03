@@ -211,10 +211,15 @@ const NewsCard: React.FC<NewsCardProps> = ({ newsItem, index = 0, className = ''
           unoptimized={true} 
           onError={(e) => { (e.target as HTMLImageElement).src = '/placeholder.jpg'; }}
         />
-        {/* Viñeta Negra Intensificada sin blur sobre la imagen */}
-        <div className="absolute inset-0 z-10 pointer-events-none bg-black/10 [mask-image:radial-gradient(circle,transparent_30%,black_100%)] shadow-[inset_0_0_100px_rgba(0,0,0,0.8)]" />
-        <div className="absolute inset-x-0 top-0 h-[45%] bg-gradient-to-b from-black/95 via-black/50 to-transparent opacity-100 z-10 pointer-events-none" />
-        <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/60 to-transparent opacity-95 z-20 pointer-events-none" />
+        {/* Viñeta radial elíptica uniforme (closest-side): alfa 0 en el centro
+            geométrico y 95% de negro en los puntos medios de los 4 bordes y las
+            esquinas. Un solo gradiente reemplaza a la viñeta circular + los dos
+            gradientes lineales (spec: docs/superpowers/specs/
+            2026-12-03-newscard-radial-overlay-design.md). */}
+        <div
+          className="absolute inset-0 pointer-events-none z-20"
+          style={{ background: "radial-gradient(ellipse closest-side at center, transparent 0%, rgba(0, 0, 0, 0.95) 100%)" }}
+        />
 
         {createdAt && (
           <div className="absolute top-3 left-3 z-30">
