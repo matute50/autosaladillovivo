@@ -63,6 +63,12 @@ test('sin entrada cacheada se consulta', () => {
   assert.equal(cacheAction(null, at(10, 0)), 'fetch');
 });
 
+test('reloj del dispositivo movido para atras: la entrada cacheada se descarta', () => {
+  // Guardada a las 10:00 pero el reloj del aparato marca 09:30.
+  const entry = makeEntry({ fecha: HOY, nombre: 'Farmacia X' }, at(10, 0));
+  assert.equal(cacheAction(entry, at(9, 30)), 'fetch');
+});
+
 test('entrada ilegible o con la forma vieja se descarta', () => {
   assert.equal(parseEntry(null), null);
   assert.equal(parseEntry('{'), null);
