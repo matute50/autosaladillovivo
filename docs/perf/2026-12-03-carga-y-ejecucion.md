@@ -195,8 +195,20 @@ Justif:    El cambio cumple el spec P1: / pasa a ISR estático (Revalidate 1m, H
 --------------------------------
 ```
 
+### Medición post-deploy (producción, `main` → Vercel)
+Deploy `dpl_2tVsbuGnN4wGKr5eKKpXqaWRUSE9` (Production, `● Ready`, alias `https://www.saladillovivo.com.ar`).
+| | antes del fix | después del fix |
+|---|---|---|
+| `x-vercel-cache` en `/` | `MISS` (SI) en los 3 pedidos | `PRERENDER` (1°) → `HIT` con `age: 1`, `age: 2` |
+| `cache-control` en `/` | `private, no-cache, no-store, max-age=0, must-revalidate` | `public, max-age=0, must-revalidate` |
+| TTFB desde el host | 712–843 ms | 121–251 ms (edge, ida y vuelta real) |
+| `/?v=413` en navegador | reproducía un video random | reproduce `ujsf6ESWOvY` (video 413) |
+
+Detalle del deep link en producción: la cadena hace 3 requests (`get_videos_prioritized`,
+`videos?url=eq.413` → 404, `videos?id=eq.413` → ok). El `url=eq.413` es un roundtrip desperdiciado
+cuando lo que llegó es un id: optimización menor candidate (saltar la búsqueda por URL si el valor
+es numérico). Queda anotado, no implementado.
+
 ### Pendientes
-- Medir `/` en producción tras el deploy (esperado: `x-vercel-cache: HIT`, TTFB < 100 ms) y el
-  `rendering: client` en el panel de Vercel.
 - P2 (imágenes) y P3 (bundle) siguen abiertos.
-- Commit no hecho todavía: se commitea cuando el usuario lo confirme.
+- `rendering: client` en el panel de Vercel (no bloquea: el cache HIT ya está medido).
