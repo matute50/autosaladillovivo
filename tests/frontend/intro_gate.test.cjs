@@ -32,6 +32,9 @@ test('loadInitialPlaylist aplica el gate en sus dos salidas (random y deep link)
   const body = loadBody();
   const uses = (body.match(/initialOverlay\(/g) || []).length;
   assert.ok(uses >= 2, `initialOverlay usado ${uses} veces: hacen falta 2 (deep link y random)`);
+  // El gate real: la intro solo se arma con el flag del store, no con un literal.
+  const gated = (body.match(/initialOverlay\(\s*intro,\s*get\(\)\.hasUserInteracted\s*\)/g) || []).length;
+  assert.ok(gated >= 2, 'ninguna rama de loadInitialPlaylist usa hasUserInteracted');
 });
 
 test('el early return de live stream sigue primero que el gate', () => {

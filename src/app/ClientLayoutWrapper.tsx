@@ -13,7 +13,10 @@ interface ClientLayoutWrapperProps {
 
 export default function ClientLayoutWrapper({ children }: ClientLayoutWrapperProps) {
   useEffect(() => {
-    // Inicialización global de diseño si es necesario
+    // Spec 2026-12-04 §9: la primera interaccion habilita la intro (gate por carga).
+    const markInteracted = () => usePlayerStore.getState().markUserInteracted();
+    window.addEventListener('pointerdown', markInteracted, { once: true });
+    return () => window.removeEventListener('pointerdown', markInteracted);
   }, []);
 
   const viewMode = usePlayerStore(state => state.viewMode);
