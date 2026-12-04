@@ -801,6 +801,7 @@ const VideoSection: React.FC = () => {
                   autoPlay
                   playsInline
                   muted
+                  preload="metadata"
                   className="w-full h-full object-cover"
                   onTimeUpdate={handleIntroTimeUpdate}
                   onLoadedData={() => {
