@@ -123,8 +123,61 @@ antes/después servida desde `scratch/`). Si el veredicto visual rechaza la vari
   `no-empty`); 0 introducidos por P2.
 - `npm run build`: exit 0, `/` prerenderizada estática con Revalidate 1 m.
 
-## 7. Estado al cierre de la medición
+## 7. Release
 
-Rama local `p2/intros-livianas` (`3c63eaa`), 11 commits sobre `main` (`518f864`), **sin push**.
-Pendientes antes del release: el visto visual del §4, merge a `main` y `git push origin main`
-(Step 4/5 de Task 6), que es release de producción y necesita consentimiento explícito.
+Merge local a `main` con `--no-ff` → **`a770e37`** ("Merge P2: intros livianas 720p/600kbps +
+preroll diferido tras interaccion"), y `git push origin main` (`fde03a0..a770e37`). Gates
+re-corridos **sobre el árbol mergeado**, no sobre la rama:
+
+- `npm run build`: exit 0, `/` prerenderizada estática, First Load JS compartido 103 kB.
+- `npm run test:frontend`: **41 pass / 0 fail**.
+- ESLint de los archivos nuevos (`introAssets.ts`, `introGate.ts`, `PreloadIntros.tsx`,
+  `ClientLayoutWrapper.tsx`): 0 problemas. `VideoSection.tsx`: 14, los preexistentes.
+- Rango de push revisado antes de empujar: `git diff origin/main..main --name-only` → 22 archivos,
+  **`env` no aparece**.
+- Tags de respaldo antes de tocar nada: `backup-sync-2026-12-04`, `backup-p2-branch-2026-12-04`.
+
+Vercel (git integration, Production Branch `main`): deployment
+`autosaladillovivo-dujrc3y7k…` **● Ready** en 39 s, aliasado a
+`https://www.saladillovivo.com.ar`, `https://saladillovivo.com.ar` y
+`autosaladillovivo.vercel.app`.
+
+## 8. Verificación en producción (medida en navegador real, no curl)
+
+Carga limpia de `https://www.saladillovivo.com.ar/` con la pestaña en primer plano
+(`document.visibilityState: "visible"`, viewport 1280×800, cache desactivado):
+
+- **Antes de cualquier gesto**: 1 solo request a `/videos_intro/` → `intro1.mp4?v=p2a`,
+  **300 B** (metadata, por el `preload="metadata"` de `PreloadIntros`) sobre 67 resources totales.
+  Muestreos sin interactuar: 21 s y 60 s, y una corrida larga de **113 s** → **0 bytes de intros**,
+  el único `<video>` presente es el oculto de precarga (`paused`, `currentTime 0`), los iframes de
+  contenido no rotan.
+- Tras un gesto genuino (`Input.dispatchMouseEvent` sobre una tarjeta de noticia): el preroll se
+  monta y reproduce `noticias.mp4?v=p2a` — `readyState 4`, `currentTime 3.61 s` sobre una duración
+  de 4.638 s, `buffered 4.6 s` (archivo completo), **`muted: false`, `volume: 0.7` (suena)**. Al
+  terminar (`onEnded`) el overlay se desmonta y queda el contenido (3 iframes).
+- Screenshot durante el preroll: **3.8 % de píxeles negros**, luma media 143 → no hay "black hole".
+- Assets servidos por Vercel: `noticias.mp4?v=p2a` `content-length: 438195` (antes 4 648 171),
+  `intro3.mp4?v=p2a` `470665` (antes 1 041 049), `cache-control: public, max-age=31536000,
+  immutable`. La query `?v=p2a` es lo que invalida el cache viejo de los visitantes.
+
+**Ahorro confirmado en producción**: 1 395 088 B (baseline P1, medido el mismo día) → **300 B**
+antes de la interacción. ~**1.39 MB menos por visita**.
+
+Artefacto a tener en cuenta al releer mediciones propias: una corrida inicial mostró el `<video>`
+del preroll con `readyState 0` / `networkState 2` (media sin cargar). Reproducido: eso pasa cuando
+la pestaña está **hidden** y Chrome difiere la carga de media; con `Page.bringToFront` el mismo
+escenario da `readyState 4` y reproducción real. No es un bug del sitio.
+
+## 9. Follow-ups que quedaron (no son regresiones de P2)
+
+1. **Rotación sin interacción**: `handleOnEnded` fija `overlayIntroVideo` sin consultar el gate, así
+   que una intro puede sonar tras el fin natural de un video aunque el visitante no haya tocado
+   nada. No se observó en 113 s de primera carga (los videos duran minutos) y el costo hoy es
+   ≤600 KB en vez de ~1.7 MB. Candidato a P2-b si se quiere gate estricto en la rotación.
+2. **`isInitialLoadRef`** queda `true` toda la sesión: los iframes autoplayean bajo el overlay
+   (igual que en P1). Fix sugerido: limpiarlo desde `finishIntro`.
+3. **`preload="auto"` en el `<audio>` del slide** (`VideoSection.tsx:696`): sigue ahí, afuera del
+   brief de Task 5; es el siguiente candidato de bytes.
+4. **Próxima medición de carga**: re-correr el protocolo de `2026-12-03` sobre producción para
+   ver cómo quedó el total de First Load con las intros nuevas.
