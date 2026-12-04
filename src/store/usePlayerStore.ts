@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
-import { getVideosForHome, getNewRandomVideo, getVideoByUrl, getRandomMusicalVideo } from '@/lib/data';
+import { getVideosForHome, getNewRandomVideo, getVideoById, getVideoByUrl, getRandomMusicalVideo } from '@/lib/data';
 import { SlideMedia } from '@/lib/types';
 
 import { useNewsPlayerStore } from './useNewsPlayerStore';
@@ -222,9 +222,16 @@ export const usePlayerStore = create<PlayerState>()(
                 const intro = get().getRandomIntro();
 
                 if (videoUrlToPlay) {
-                    // Deep Linking Logic
+                    // Deep Linking Logic: ?url=<url> o ?v=<id numerico>
                     let requested = (await getVideosForHome(10)).allVideos.find(v => v.url === videoUrlToPlay) as SlideMedia | null | undefined;
                     if (!requested) requested = await getVideoByUrl(videoUrlToPlay);
+                    if (!requested) {
+                        // ?v= llega el id; solo tiene sentido si el valor es un numero
+                        const requestedId = Number.parseInt(String(videoUrlToPlay).trim(), 10);
+                        if (Number.isFinite(requestedId) && requestedId > 0) {
+                            requested = await getVideoById(String(requestedId));
+                        }
+                    }
 
                     if (requested) {
                         set({

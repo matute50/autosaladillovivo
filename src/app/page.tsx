@@ -9,11 +9,8 @@ import {
   getActiveBanners,
   getCalendarEvents,
   getInterviews,
-  getTickerTexts,
-  getVideoById,
-  getVideoByUrl
+  getTickerTexts
 } from "@/lib/data";
-import { Video } from "@/lib/types";
 
 export const revalidate = 60; // Revalida cada minuto
 
@@ -42,11 +39,10 @@ export async function generateMetadata(): Promise<Metadata> {
 
 
 
-export default async function Page(props: { searchParams: Promise<{ [key: string]: string | string[] | undefined }> }) {
-  const searchParams = await props.searchParams;
-  const requestedVideoId = typeof searchParams.v === 'string' ? searchParams.v : undefined;
-  const requestedVideoUrl = typeof searchParams.url === 'string' ? searchParams.url : undefined;
-
+// Sin leer los query params del request (ni cookies ni headers): la ruta queda estatica
+// (ISR, revalidate 60) y Vercel puede cachear el HTML. El deep link ?v= / ?url= lo resuelve
+// el cliente en DesktopLayout (window.location.search -> loadInitialPlaylist).
+export default async function Page() {
   // Fetch seguro: si falla, devolvemos objetos vacíos en lugar de undefined
   let articles: any = { featuredNews: null, secondaryNews: [], tertiaryNews: [], otherNews: [], allNews: [] };
   let videos: any = { featuredVideo: null, recentVideos: [], allVideos: [], videoCategories: [] };
@@ -57,7 +53,7 @@ export default async function Page(props: { searchParams: Promise<{ [key: string
   let events: any[] = [];
 
   try {
-    const [resArticles, resVideos, resTicker, resInterviews, resBanners, resAds, resEvents, requestedVideo] = await Promise.all([
+    const [resArticles, resVideos, resTicker, resInterviews, resBanners, resAds, resEvents] = await Promise.all([
       getArticlesForHome(),
       getVideosForHome(),
       getTickerTexts(),
@@ -65,7 +61,6 @@ export default async function Page(props: { searchParams: Promise<{ [key: string
       getActiveBanners(),
       getActiveAds(),
       getCalendarEvents(),
-      requestedVideoId ? getVideoById(requestedVideoId) : (requestedVideoUrl ? getVideoByUrl(requestedVideoUrl) : Promise.resolve(null))
     ]);
 
     // Asignamos solo si el resultado existe
@@ -76,14 +71,6 @@ export default async function Page(props: { searchParams: Promise<{ [key: string
     banners = resBanners || [];
     ads = resAds || [];
     events = resEvents || [];
-
-    // OPTIMIZACIÓN VERCEL: Si hay un video solicitado, lo inyectamos como prioridad
-    if (requestedVideo) {
-      // Evitar duplicados si ya estaba en el fetch general
-      const otherVideos = videos.allVideos.filter((v: Video) => v.id !== requestedVideo.id);
-      videos.allVideos = [requestedVideo, ...otherVideos];
-      videos.featuredVideo = requestedVideo; // Lo marcamos como destacado para que sea el primero en sonar
-    }
   } catch (error) {
     console.error("Error cargando datos en Page:", error);
   }
