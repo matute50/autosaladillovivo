@@ -420,7 +420,7 @@ Dentro del `useEffect` existente (o uno nuevo, antes del `return`), un único ha
 
 - [ ] **Step 4: Correr la suite completa**
 
-Run: `npm run test:frontend` → Expected: `fail 0` (39 tests: 38 + el listener; Step 0 no suma tests, suma un assert).
+Run: `npm run test:frontend` → Expected: `fail 0` (40 tests: 38 + los 2 bloques `test()` del archivo nuevo; Step 0 no suma tests, suma un assert). Corregido tras Task 4: el plan decía 39 porque contaba el archivo como un solo test.
 
 - [ ] **Step 5: Lint y commit**
 
