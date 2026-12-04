@@ -6,6 +6,7 @@ import { SlideMedia } from '@/lib/types';
 import { useNewsPlayerStore } from './useNewsPlayerStore';
 import { useVolumeStore } from './useVolumeStore';
 import { INTRO_ASSET_PATHS, introUrl } from '../lib/introAssets';
+import { initialOverlay } from '../lib/introGate';
 
 type PlaybackSource = 'INTRO' | 'DB_RANDOM' | 'USER_SELECTED' | 'RESUMING';
 
@@ -63,6 +64,11 @@ interface PlayerState {
     fetchRandomMusicalVideo: () => Promise<SlideMedia | null>;
     activeContentId: string | null;
     setActiveContentId: (id: string | null) => void;
+
+    // Gate de intro por carga de pagina (spec 2026-12-04 §9): la intro recién
+    // suena desde la primera interaccion del usuario en esta carga.
+    hasUserInteracted: boolean;
+    markUserInteracted: () => void;
 }
 
 // Next intro video preloaded
@@ -90,8 +96,10 @@ export const usePlayerStore = create<PlayerState>()(
             lastKnownVolume: 1,
             historyVolume: 1,
             activeContentId: null,
+            hasUserInteracted: false,
 
             setActiveContentId: (id) => set({ activeContentId: id }),
+            markUserInteracted: () => set({ hasUserInteracted: true }),
 
             setViewMode: (mode) => set({ viewMode: mode }),
             setIsPlaying: (isPlaying) => set({ isPlaying }),
@@ -230,10 +238,8 @@ export const usePlayerStore = create<PlayerState>()(
                         set({
                             currentVideo: requested,
                             isPlaying: true,
-                            overlayIntroVideo: intro,
-                            isPreRollOverlayActive: true,
-                            isContentPlaying: false,
-                            playbackState: 'USER_SELECTED'
+                            playbackState: 'USER_SELECTED',
+                            ...initialOverlay(intro, get().hasUserInteracted)
                         });
                         get().preloadNextVideo(requested.id);
                         return;
@@ -246,10 +252,8 @@ export const usePlayerStore = create<PlayerState>()(
                     set({
                         currentVideo: randomDbVideo,
                         isPlaying: true,
-                        overlayIntroVideo: intro,
-                        isPreRollOverlayActive: true,
-                        isContentPlaying: false,
-                        playbackState: 'DB_RANDOM'
+                        playbackState: 'DB_RANDOM',
+                        ...initialOverlay(intro, get().hasUserInteracted)
                     });
                     get().preloadNextVideo(randomDbVideo.id);
                 }
