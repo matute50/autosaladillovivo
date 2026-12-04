@@ -277,7 +277,7 @@ const path = require('node:path');
 // El gate es por carga de pagina: no se persiste.
 const gate = require('../../scratch/tsc-out/introGate.js');
 const STORE = () => fs.readFileSync(path.join(__dirname, '../../src/store/usePlayerStore.ts'), 'utf8');
-const loadBody = () => { const s = STORE(); return s.slice(s.indexOf('loadInitialPlaylist: async'), s.indexOf('handleOnEnded: async')); };
+const loadBody = () => { const s = STORE(); const a = s.indexOf('loadInitialPlaylist: async'); return s.slice(a, s.indexOf('handleOnEnded: async', a)); };
 
 const INTRO = { id: 'intro-x', nombre: 'ESPACIO PUBLICITARIO', url: '/videos_intro/intro1.mp4?v=p2a' };
 
@@ -306,13 +306,15 @@ test('el early return de live stream sigue primero que el gate', () => {
 
 test('handleOnEnded conserva la intro de los ciclos siguientes', () => {
   const s = STORE();
-  const body = s.slice(s.indexOf('handleOnEnded: async'), s.indexOf('pauseForSlide:'));
+  const a = s.indexOf('handleOnEnded: async');
+  const body = s.slice(a, s.indexOf('pauseForSlide:', a));
   assert.match(body, /isPreRollOverlayActive: true/, 'se perdio la intro despues del primer video');
 });
 
 test('playSpecificVideo conserva la intro (un click es interaccion)', () => {
   const s = STORE();
-  const body = s.slice(s.indexOf('playSpecificVideo:'), s.indexOf('playTemporaryVideo:'));
+  const a = s.indexOf('playSpecificVideo:');
+  const body = s.slice(a, s.indexOf('playTemporaryVideo:', a));
   assert.match(body, /isPreRollOverlayActive: true/, 'seleccion manual sin intro');
 });
 
