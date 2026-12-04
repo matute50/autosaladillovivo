@@ -5,14 +5,7 @@ import { SlideMedia } from '@/lib/types';
 
 import { useNewsPlayerStore } from './useNewsPlayerStore';
 import { useVolumeStore } from './useVolumeStore';
-
-const INTRO_VIDEOS = [
-    '/videos_intro/intro1.mp4',
-    '/videos_intro/intro2.mp4',
-    '/videos_intro/intro3.mp4',
-    '/videos_intro/intro4.mp4',
-    '/videos_intro/intro5.mp4',
-];
+import { INTRO_ASSET_PATHS, introUrl } from '../lib/introAssets';
 
 type PlaybackSource = 'INTRO' | 'DB_RANDOM' | 'USER_SELECTED' | 'RESUMING';
 
@@ -107,8 +100,8 @@ export const usePlayerStore = create<PlayerState>()(
             setStreamStatus: (status) => set({ streamStatus: status }),
 
             getRandomIntro: () => {
-                const randomIndex = Math.floor(Math.random() * INTRO_VIDEOS.length);
-                const url = INTRO_VIDEOS[randomIndex];
+                const randomIndex = Math.floor(Math.random() * INTRO_ASSET_PATHS.length);
+                const url = introUrl(INTRO_ASSET_PATHS[randomIndex]);
                 return {
                     id: `intro-${url}-${Date.now()}`,
                     nombre: 'ESPACIO PUBLICITARIO',

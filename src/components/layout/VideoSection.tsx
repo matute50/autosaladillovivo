@@ -13,6 +13,7 @@ import NewsTicker from '@/components/NewsTicker';
 import WeatherOverlay from '@/components/tv/WeatherOverlay';
 import FarmaciaOverlay from '@/components/tv/FarmaciaOverlay';
 import { cn, cleanTitle } from '@/lib/utils';
+import { NEWS_INTRO_PATH, introUrl } from '@/lib/introAssets';
 import { Play } from 'lucide-react';
 import AntiGravityLayer from './AntiGravityLayer';
 import { NewsSlidePlayer } from '@/components/NewsSlidePlayer';
@@ -21,7 +22,7 @@ import { NewsSlidePlayer } from '@/components/NewsSlidePlayer';
 
 // Intro de noticias = logo sonoro. public/videos_intro/noticias.mp4 trae pista AAC
 // (ffprobe: h264 + aac, 4.637 s), así que debe oírse, no mutarse.
-const NEWS_INTRO_SRC = "/videos_intro/noticias.mp4?v=20b";
+const NEWS_INTRO_SRC = introUrl(NEWS_INTRO_PATH);
 // Piso de audibilidad del jingle: la locución de los slides corre en volumen 1
 // (AUDIO LEVELLING v23.1) y el slider persistido arranca en 0.2.
 const NEWS_INTRO_VOLUME_FLOOR = 0.6;
