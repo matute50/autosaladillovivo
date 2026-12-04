@@ -239,7 +239,7 @@ export function introUrl(path: string): string { /* path + '?v=' + INTRO_ASSET_V
 > Pitfall: `tsc <archivos> --outDir scratch/tsc-out` infiere `rootDir` de la **raíz común** de los archivos listados. Hoy esa raíz es `src/lib`, y los tests existentes requieren `scratch/tsc-out/newscardOverlay.js` (plano). Si un módulo nuevo se pone en `src/store/`, la raíz pasa a `src/`, la salida queda en `scratch/tsc-out/lib/…` y `scratch/tsc-out/store/…`, y los 2 tests existentes rompen con `Cannot find module`. Por eso `introAssets.ts` e `introGate.ts` viven en `src/lib/`, igual que `farmaciaCache.ts` y `newscardOverlay.ts`.
 
 `package.json:10` queda: `tsc src/lib/farmaciaCache.ts src/lib/newscardOverlay.ts src/lib/introAssets.ts --outDir scratch/tsc-out --module commonjs --target es2020 --strict && node --test tests/frontend/*.test.cjs`
-Run: `npm run test:frontend` → Expected: `fail 0` (baseline 24 tests en 4 archivos; +4 de este task).
+Run: `npm run test:frontend` → Expected: `fail 0` (baseline real tras Task 1: 27 tests en 5 archivos; +4 de este task = 31). Medido en la review de Task 2: el baseline del plan decía 24/4 y era 27/5.
 
 - [ ] **Step 6: Lint de los archivos tocados y commit**
 
@@ -351,7 +351,7 @@ En la interfaz `PlayerState` (junto a `activeContentId`) agregar `hasUserInterac
 - [ ] **Step 5: Sumar `introGate.ts` al `tsc` del script y correr**
 
 `package.json:10` agrega `src/lib/introGate.ts`.
-Run: `npm run test:frontend` → Expected: `fail 0` (24 baseline + tests de Task 1/2 + 7 de este task).
+Run: `npm run test:frontend` → Expected: `fail 0` (31 tras Task 2 + 7 de este task = 38).
 
 - [ ] **Step 6: Lint y commit**
 
@@ -484,7 +484,9 @@ git commit -m "perf(intros): preload=metadata en el overlay del preroll"
 - [ ] **Step 1: Build limpio** (si hay un `next dev` corriendo, matarlo por PID de `ss -ltnp` antes: `.next` es compartido)
 
 Run: `npm run build`
-Expected: exit 0 + la tabla de prerender con `/` como ` prerender `静态.
+Expected: exit 0 + la tabla de prerender mostrando `/` como ruta estática prerenderizada (igual que en la medición P1 de `docs/perf/2026-12-03-carga-y-ejecucion.md`).
+
+Nota de caché verificada en producción (medida con `curl -sSI` el 2026-12-04, antes de Task 6): `https://www.saladillovivo.com.ar/videos_intro/noticias.mp4` y `.../intro5.mp4` responden `cache-control: public, max-age=31536000, immutable` (Vercel lo aplica por defecto a `public/`, no hace falta un bloque `headers` en `vercel.json`), y `intro5.mp4` estaba servido con `age: 1124241` (~13 días en el edge cache). La premisa del §10 es real: sin la query nueva, el reemplazo de binarios no le llegaría a nadie con caché caliente.
 
 - [ ] **Step 2: Servir el build (production mode) y medir la primera carga sin interacción**
 
