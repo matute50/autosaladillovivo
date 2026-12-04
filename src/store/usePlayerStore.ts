@@ -5,14 +5,8 @@ import { SlideMedia } from '@/lib/types';
 
 import { useNewsPlayerStore } from './useNewsPlayerStore';
 import { useVolumeStore } from './useVolumeStore';
-
-const INTRO_VIDEOS = [
-    '/videos_intro/intro1.mp4',
-    '/videos_intro/intro2.mp4',
-    '/videos_intro/intro3.mp4',
-    '/videos_intro/intro4.mp4',
-    '/videos_intro/intro5.mp4',
-];
+import { INTRO_ASSET_PATHS, introUrl } from '../lib/introAssets';
+import { initialOverlay } from '../lib/introGate';
 
 type PlaybackSource = 'INTRO' | 'DB_RANDOM' | 'USER_SELECTED' | 'RESUMING';
 
@@ -70,6 +64,11 @@ interface PlayerState {
     fetchRandomMusicalVideo: () => Promise<SlideMedia | null>;
     activeContentId: string | null;
     setActiveContentId: (id: string | null) => void;
+
+    // Gate de intro por carga de pagina (spec 2026-12-04 §9): la intro recién
+    // suena desde la primera interaccion del usuario en esta carga.
+    hasUserInteracted: boolean;
+    markUserInteracted: () => void;
 }
 
 // Next intro video preloaded
@@ -97,8 +96,10 @@ export const usePlayerStore = create<PlayerState>()(
             lastKnownVolume: 1,
             historyVolume: 1,
             activeContentId: null,
+            hasUserInteracted: false,
 
             setActiveContentId: (id) => set({ activeContentId: id }),
+            markUserInteracted: () => set({ hasUserInteracted: true }),
 
             setViewMode: (mode) => set({ viewMode: mode }),
             setIsPlaying: (isPlaying) => set({ isPlaying }),
@@ -107,8 +108,8 @@ export const usePlayerStore = create<PlayerState>()(
             setStreamStatus: (status) => set({ streamStatus: status }),
 
             getRandomIntro: () => {
-                const randomIndex = Math.floor(Math.random() * INTRO_VIDEOS.length);
-                const url = INTRO_VIDEOS[randomIndex];
+                const randomIndex = Math.floor(Math.random() * INTRO_ASSET_PATHS.length);
+                const url = introUrl(INTRO_ASSET_PATHS[randomIndex]);
                 return {
                     id: `intro-${url}-${Date.now()}`,
                     nombre: 'ESPACIO PUBLICITARIO',
@@ -237,10 +238,8 @@ export const usePlayerStore = create<PlayerState>()(
                         set({
                             currentVideo: requested,
                             isPlaying: true,
-                            overlayIntroVideo: intro,
-                            isPreRollOverlayActive: true,
-                            isContentPlaying: false,
-                            playbackState: 'USER_SELECTED'
+                            playbackState: 'USER_SELECTED',
+                            ...initialOverlay(intro, get().hasUserInteracted)
                         });
                         get().preloadNextVideo(requested.id);
                         return;
@@ -253,10 +252,8 @@ export const usePlayerStore = create<PlayerState>()(
                     set({
                         currentVideo: randomDbVideo,
                         isPlaying: true,
-                        overlayIntroVideo: intro,
-                        isPreRollOverlayActive: true,
-                        isContentPlaying: false,
-                        playbackState: 'DB_RANDOM'
+                        playbackState: 'DB_RANDOM',
+                        ...initialOverlay(intro, get().hasUserInteracted)
                     });
                     get().preloadNextVideo(randomDbVideo.id);
                 }

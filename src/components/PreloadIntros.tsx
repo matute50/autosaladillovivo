@@ -1,11 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-
-const INTRO_VIDEOS = [
-  '/videos_intro/intro1.mp4',
-  // other intros omitted for brevity
-];
+import { INTRO_ASSET_PATHS, introUrl } from '@/lib/introAssets';
 
 const PreloadIntros: React.FC = () => {
   const [shouldLoad, setShouldLoad] = useState(false);
@@ -35,7 +31,7 @@ const PreloadIntros: React.FC = () => {
     >
       <video
         key="intro1"
-        src="/videos_intro/intro1.mp4"
+        src={introUrl(INTRO_ASSET_PATHS[0])}
         preload="metadata"
         muted
         playsInline

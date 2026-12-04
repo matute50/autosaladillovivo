@@ -116,7 +116,7 @@ test('cada intro es H.264 yuv420p 1280x720 con pista AAC', () => {
 - [ ] **Step 2: Correr el test y confirmar que falla**
 
 Run: `node --test tests/frontend/intro_assets_budget.test.cjs`
-Expected: FAIL en los tres tests (intro1 pesa 1582 KB; `noticias.mp4` 4648 KB; moov/mdat y pix_fmt de los originales).
+Expected: FAIL solo el test de presupuesto (`intro1.mp4` 1546 KiB, `noticias.mp4` 4539 KiB). Los otros dos tests pasan contra los originales: ya tenían faststart (moov antes que mdat) y ya eran H.264/yuv420p/1280x720 + AAC. El defecto real de los intros era peso/bitrate, no contenedor ni pix_fmt. (Corregido tras la review de Task 1: la predicción original de "FAIL en los tres" era falsa y hubiera hecho declarar un fallo en Task 6.)
 
 - [ ] **Step 3: Escribir `scripts/recode-intros.sh`** (la receta es valor de la spec §8, no elección del builder)
 
@@ -239,7 +239,7 @@ export function introUrl(path: string): string { /* path + '?v=' + INTRO_ASSET_V
 > Pitfall: `tsc <archivos> --outDir scratch/tsc-out` infiere `rootDir` de la **raíz común** de los archivos listados. Hoy esa raíz es `src/lib`, y los tests existentes requieren `scratch/tsc-out/newscardOverlay.js` (plano). Si un módulo nuevo se pone en `src/store/`, la raíz pasa a `src/`, la salida queda en `scratch/tsc-out/lib/…` y `scratch/tsc-out/store/…`, y los 2 tests existentes rompen con `Cannot find module`. Por eso `introAssets.ts` e `introGate.ts` viven en `src/lib/`, igual que `farmaciaCache.ts` y `newscardOverlay.ts`.
 
 `package.json:10` queda: `tsc src/lib/farmaciaCache.ts src/lib/newscardOverlay.ts src/lib/introAssets.ts --outDir scratch/tsc-out --module commonjs --target es2020 --strict && node --test tests/frontend/*.test.cjs`
-Run: `npm run test:frontend` → Expected: `fail 0` (baseline 24 tests en 4 archivos; +4 de este task).
+Run: `npm run test:frontend` → Expected: `fail 0` (baseline real tras Task 1: 27 tests en 5 archivos; +4 de este task = 31). Medido en la review de Task 2: el baseline del plan decía 24/4 y era 27/5.
 
 - [ ] **Step 6: Lint de los archivos tocados y commit**
 
@@ -277,7 +277,7 @@ const path = require('node:path');
 // El gate es por carga de pagina: no se persiste.
 const gate = require('../../scratch/tsc-out/introGate.js');
 const STORE = () => fs.readFileSync(path.join(__dirname, '../../src/store/usePlayerStore.ts'), 'utf8');
-const loadBody = () => { const s = STORE(); return s.slice(s.indexOf('loadInitialPlaylist: async'), s.indexOf('handleOnEnded: async')); };
+const loadBody = () => { const s = STORE(); const a = s.indexOf('loadInitialPlaylist: async'); return s.slice(a, s.indexOf('handleOnEnded: async', a)); };
 
 const INTRO = { id: 'intro-x', nombre: 'ESPACIO PUBLICITARIO', url: '/videos_intro/intro1.mp4?v=p2a' };
 
@@ -306,13 +306,15 @@ test('el early return de live stream sigue primero que el gate', () => {
 
 test('handleOnEnded conserva la intro de los ciclos siguientes', () => {
   const s = STORE();
-  const body = s.slice(s.indexOf('handleOnEnded: async'), s.indexOf('pauseForSlide:'));
+  const a = s.indexOf('handleOnEnded: async');
+  const body = s.slice(a, s.indexOf('pauseForSlide:', a));
   assert.match(body, /isPreRollOverlayActive: true/, 'se perdio la intro despues del primer video');
 });
 
 test('playSpecificVideo conserva la intro (un click es interaccion)', () => {
   const s = STORE();
-  const body = s.slice(s.indexOf('playSpecificVideo:'), s.indexOf('playTemporaryVideo:'));
+  const a = s.indexOf('playSpecificVideo:');
+  const body = s.slice(a, s.indexOf('playTemporaryVideo:', a));
   assert.match(body, /isPreRollOverlayActive: true/, 'seleccion manual sin intro');
 });
 
@@ -349,7 +351,7 @@ En la interfaz `PlayerState` (junto a `activeContentId`) agregar `hasUserInterac
 - [ ] **Step 5: Sumar `introGate.ts` al `tsc` del script y correr**
 
 `package.json:10` agrega `src/lib/introGate.ts`.
-Run: `npm run test:frontend` → Expected: `fail 0` (24 baseline + tests de Task 1/2 + 7 de este task).
+Run: `npm run test:frontend` → Expected: `fail 0` (31 tras Task 2 + 7 de este task = 38).
 
 - [ ] **Step 6: Lint y commit**
 
@@ -365,11 +367,24 @@ git commit -m "perf(player): la intro solo suena desde la primera interaccion de
 
 **Files:**
 - Modify: `src/app/ClientLayoutWrapper.tsx`
+- Modify: `tests/frontend/intro_gate.test.cjs` (fix de review arrastrado de Task 3)
 - Create: `tests/frontend/intro_interaction_listener.test.cjs`
 
 **Interfaces:**
 - Consumes: `markUserInteracted: () => void` de Task 3.
 - Produces: nada (hoja del grafo).
+
+- [ ] **Step 0 (fix de review de Task 3): cerrar el falso negativo del test 3 de `intro_gate.test.cjs`**
+
+La review de Task 3 mutó las dos ramas de `loadInitialPlaylist` a `initialOverlay(intro, true)` (gate anulado) y la suite quedó verde 38/38: el test 3 cuenta ocurrencias de `initialOverlay(` pero no mira el segundo argumento. Agregar en ese mismo test, después del `assert.ok(uses >= 2)`:
+
+```js
+// El gate real: la intro solo se arma con el flag del store, no con un literal.
+const gated = (body.match(/initialOverlay\(\s*intro,\s*get\(\)\.hasUserInteracted\s*\)/g) || []).length;
+assert.ok(gated >= 2, 'ninguna rama de loadInitialPlaylist usa hasUserInteracted');
+```
+
+Comprobar que la aserción discrimina: con esa regex puesta, mutar TEMPORALMENTE el store a `initialOverlay(intro, true)` en las dos ramas, correr `npm run test:frontend`, confirmar FAIL, y descartar la mutación sin comitear (`git checkout -- src/store/usePlayerStore.ts`).
 
 - [ ] **Step 1: Escribir el test que falla** — `tests/frontend/intro_interaction_listener.test.cjs`
 
@@ -405,13 +420,13 @@ Dentro del `useEffect` existente (o uno nuevo, antes del `return`), un único ha
 
 - [ ] **Step 4: Correr la suite completa**
 
-Run: `npm run test:frontend` → Expected: `fail 0`.
+Run: `npm run test:frontend` → Expected: `fail 0` (40 tests: 38 + los 2 bloques `test()` del archivo nuevo; Step 0 no suma tests, suma un assert). Corregido tras Task 4: el plan decía 39 porque contaba el archivo como un solo test.
 
 - [ ] **Step 5: Lint y commit**
 
 ```bash
 npx eslint --ext .tsx src/app/ClientLayoutWrapper.tsx
-git add src/app/ClientLayoutWrapper.tsx tests/frontend/intro_interaction_listener.test.cjs
+git add src/app/ClientLayoutWrapper.tsx tests/frontend/intro_gate.test.cjs tests/frontend/intro_interaction_listener.test.cjs
 git commit -m "perf(player): listener once de interaccion en el layout cliente"
 ```
 
@@ -459,7 +474,7 @@ Expected: FAIL (no hay atributo `preload`).
 - [ ] **Step 4: Correr la suite completa y lint**
 
 Run: `npm run test:frontend` → Expected: `fail 0`.
-Run: `npx eslint --ext .tsx src/components/layout/VideoSection.tsx` → Expected: 0 problems.
+Run: `npx eslint --ext .tsx src/components/layout/VideoSection.tsx` → Expected: **14 errores, todos preexistentes** (medido en 0e71d24: 14 problems, `no-empty` + `no-unused-vars` de `err` en `catch {}`; baseline de la rama, no introducidos por este task). El criterio es 0 errores NUEVOS, no 0 en el archivo. Corregido tras la revisión del plan: el texto original pedía 0.
 
 - [ ] **Step 5: Commit**
 
@@ -482,7 +497,9 @@ git commit -m "perf(intros): preload=metadata en el overlay del preroll"
 - [ ] **Step 1: Build limpio** (si hay un `next dev` corriendo, matarlo por PID de `ss -ltnp` antes: `.next` es compartido)
 
 Run: `npm run build`
-Expected: exit 0 + la tabla de prerender con `/` como ` prerender `静态.
+Expected: exit 0 + la tabla de prerender mostrando `/` como ruta estática prerenderizada (igual que en la medición P1 de `docs/perf/2026-12-03-carga-y-ejecucion.md`).
+
+Nota de caché verificada en producción (medida con `curl -sSI` el 2026-12-04, antes de Task 6): `https://www.saladillovivo.com.ar/videos_intro/noticias.mp4` y `.../intro5.mp4` responden `cache-control: public, max-age=31536000, immutable` (Vercel lo aplica por defecto a `public/`, no hace falta un bloque `headers` en `vercel.json`), y `intro5.mp4` estaba servido con `age: 1124241` (~13 días en el edge cache). La premisa del §10 es real: sin la query nueva, el reemplazo de binarios no le llegaría a nadie con caché caliente.
 
 - [ ] **Step 2: Servir el build (production mode) y medir la primera carga sin interacción**
 
@@ -493,6 +510,12 @@ Expected: **ninguna** entrada con `/videos_intro/` antes de interactuar; ningún
 - [ ] **Step 3: Disparar la interacción y confirmar que la intro vuelve**
 
 Click en la página → Expected: aparece un request a `/videos_intro/introN.mp4?v=p2a`, el overlay pasa a `opacity-100`, y tras `onEnded` arranca el contenido (`isPreRollOverlayActive: false`).
+
+Tres puntos que la review de Task 3 dejó abiertos sobre `VideoSection.tsx` (no tocó el diff, el gate los hace alcanzables por primera vez) y hay que mirar **en vivo** acá:
+1. **Audio del contenido sin gesto** (`VideoSection.tsx:616/663` + `VideoPlayer.tsx:78`): con `isContentPlaying: true` desde el arranque deja de forzarse `muted` en el slot activo. La review verificó que `useVolumeStore.ts:16` arranca `isMuted: true` (persiste solo `volume`, no el mute) y que la Golden Rule de `VideoPlayer` mantiene el mute hasta `onPlay`, así que el riesgo de autoplay bloqueado es bajo — comprobarlo igual en el navegador (que el contenido suene tras el gesto y no quede mudo).
+2. **`isInitialLoadRef` queda `true` toda la sesión** cuando el gate está cerrado: su única limpieza está en el `onEnded` del `<video>` de la intro (`VideoSection.tsx:816`), que ya no se monta. Consecuencia: `autoplay` (`:615/:662`) queda true siempre, incluso durante pre-rolls posteriores donde `isContentPlaying: false`. Observar si el contenido reproduce debajo del overlay; si se confirma, es fix aparte (limpiar el ref desde `finishIntro`).
+3. **Audio Sync central corriendo desde t=0** (`VideoSection.tsx:278` ya no retorna por `isPreRollOverlayActive`): `audioRef.current.muted = false` + `play()` desde el arranque y el `slideCloseTimer` (`:716-731`) puede terminar en `resumeAfterSlide()` sin slide → `playRandomSequence()`, o sea un cambio de video espurio a ~duration+5s en la primera carga si el contenido trae `audioSourceUrl` (Noticias). Observar 30 s la primera carga sin interactuar.
+4. Menor registrado: el `<video>` del overlay de intro está hard-muteado (`VideoSection.tsx:803`, `handleIntroMetadata` en `:515` sin usar), o sea el branding **sonoro** de la intro hoy no suena ni antes ni después de P2. Task 3 ahorra descarga y pantalla negra; el audio de la intro es un tema aparte que hay que decidir.
 
 - [ ] **Step 4: Gate final de suite + push** (solo si el gate visual de Preparación quedó aprobado; si Matías pidió 300 kbps u otra variante, se vuelve a Task 1 editando `-maxrate`/`-bufsize` en `scripts/recode-intros.sh` y se repite Task 1 Step 5)
 
