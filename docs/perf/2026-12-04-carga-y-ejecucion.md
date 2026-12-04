@@ -34,9 +34,18 @@ promedio medido va de ~414 a ~649 kbps (el `maxrate` es techo VBV, no bitrate ob
 | **Producción (P1)** | 2 (`intro2.mp4` completo con 206 + `intro1.mp4`) | **1 395 088 B** |
 | **Rama P2** | 1 (`intro1.mp4?v=p2a`, solo metadata, 206 de 300 B) | **300 B** |
 
-El preroll diferido cumple el objetivo del §2 del análisis del 2026-12-03: antes de que el
-usuario haga algo, la home ya no baja video. El `PreloadIntros` (`preload="metadata"`) aporta
+El preroll diferido cumple el objetivo del §2 del análisis del 2026-12-03: antes de que el usuario
+haga algo, la home ya no baja video. El `PreloadIntros` (`preload="metadata"`) aporta
 300 B de metadata como mucho; en algunas corridas ni eso se registra en Resource Timing.
+
+**Attribución del ahorro** (aclaración que pidió la review de Task 5, verificada en vivo): el
+1,39 MB que deja de bajar la home viene del **gate de Task 3/4**, que no monta el overlay de intro
+hasta la primera interacción. En la primera carga medida, el único `<video>` de intro presente es
+el oculto de `PreloadIntros`; el `<video>` del overlay del preroll ni siquiera existe. Por lo
+tanto el atributo `preload="metadata"` de Task 5 es **inocuo en esa carga** y no es la fuente del
+ahorro: con gate abierto el elemento entra con `autoPlay`, que manda sobre `preload`. Se queda por
+higiene (evita una descarga espuria si el overlay se monta y no llega a reproducirse), no como
+la mejora de performance de P2.
 
 Confirmado además en la primera carga P2: **ningún overlay de intro montado ni visible** (el
 `<video>` vive dentro de un contenedor `display: none`), y **ningún frame negro**: los cuatro
