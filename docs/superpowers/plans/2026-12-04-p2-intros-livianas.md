@@ -367,11 +367,24 @@ git commit -m "perf(player): la intro solo suena desde la primera interaccion de
 
 **Files:**
 - Modify: `src/app/ClientLayoutWrapper.tsx`
+- Modify: `tests/frontend/intro_gate.test.cjs` (fix de review arrastrado de Task 3)
 - Create: `tests/frontend/intro_interaction_listener.test.cjs`
 
 **Interfaces:**
 - Consumes: `markUserInteracted: () => void` de Task 3.
 - Produces: nada (hoja del grafo).
+
+- [ ] **Step 0 (fix de review de Task 3): cerrar el falso negativo del test 3 de `intro_gate.test.cjs`**
+
+La review de Task 3 mutó las dos ramas de `loadInitialPlaylist` a `initialOverlay(intro, true)` (gate anulado) y la suite quedó verde 38/38: el test 3 cuenta ocurrencias de `initialOverlay(` pero no mira el segundo argumento. Agregar en ese mismo test, después del `assert.ok(uses >= 2)`:
+
+```js
+// El gate real: la intro solo se arma con el flag del store, no con un literal.
+const gated = (body.match(/initialOverlay\(\s*intro,\s*get\(\)\.hasUserInteracted\s*\)/g) || []).length;
+assert.ok(gated >= 2, 'ninguna rama de loadInitialPlaylist usa hasUserInteracted');
+```
+
+Comprobar que la aserción discrimina: con esa regex puesta, mutar TEMPORALMENTE el store a `initialOverlay(intro, true)` en las dos ramas, correr `npm run test:frontend`, confirmar FAIL, y descartar la mutación sin comitear (`git checkout -- src/store/usePlayerStore.ts`).
 
 - [ ] **Step 1: Escribir el test que falla** — `tests/frontend/intro_interaction_listener.test.cjs`
 
@@ -407,13 +420,13 @@ Dentro del `useEffect` existente (o uno nuevo, antes del `return`), un único ha
 
 - [ ] **Step 4: Correr la suite completa**
 
-Run: `npm run test:frontend` → Expected: `fail 0`.
+Run: `npm run test:frontend` → Expected: `fail 0` (39 tests: 38 + el listener; Step 0 no suma tests, suma un assert).
 
 - [ ] **Step 5: Lint y commit**
 
 ```bash
 npx eslint --ext .tsx src/app/ClientLayoutWrapper.tsx
-git add src/app/ClientLayoutWrapper.tsx tests/frontend/intro_interaction_listener.test.cjs
+git add src/app/ClientLayoutWrapper.tsx tests/frontend/intro_gate.test.cjs tests/frontend/intro_interaction_listener.test.cjs
 git commit -m "perf(player): listener once de interaccion en el layout cliente"
 ```
 
@@ -497,6 +510,12 @@ Expected: **ninguna** entrada con `/videos_intro/` antes de interactuar; ningún
 - [ ] **Step 3: Disparar la interacción y confirmar que la intro vuelve**
 
 Click en la página → Expected: aparece un request a `/videos_intro/introN.mp4?v=p2a`, el overlay pasa a `opacity-100`, y tras `onEnded` arranca el contenido (`isPreRollOverlayActive: false`).
+
+Tres puntos que la review de Task 3 dejó abiertos sobre `VideoSection.tsx` (no tocó el diff, el gate los hace alcanzables por primera vez) y hay que mirar **en vivo** acá:
+1. **Audio del contenido sin gesto** (`VideoSection.tsx:616/663` + `VideoPlayer.tsx:78`): con `isContentPlaying: true` desde el arranque deja de forzarse `muted` en el slot activo. La review verificó que `useVolumeStore.ts:16` arranca `isMuted: true` (persiste solo `volume`, no el mute) y que la Golden Rule de `VideoPlayer` mantiene el mute hasta `onPlay`, así que el riesgo de autoplay bloqueado es bajo — comprobarlo igual en el navegador (que el contenido suene tras el gesto y no quede mudo).
+2. **`isInitialLoadRef` queda `true` toda la sesión** cuando el gate está cerrado: su única limpieza está en el `onEnded` del `<video>` de la intro (`VideoSection.tsx:816`), que ya no se monta. Consecuencia: `autoplay` (`:615/:662`) queda true siempre, incluso durante pre-rolls posteriores donde `isContentPlaying: false`. Observar si el contenido reproduce debajo del overlay; si se confirma, es fix aparte (limpiar el ref desde `finishIntro`).
+3. **Audio Sync central corriendo desde t=0** (`VideoSection.tsx:278` ya no retorna por `isPreRollOverlayActive`): `audioRef.current.muted = false` + `play()` desde el arranque y el `slideCloseTimer` (`:716-731`) puede terminar en `resumeAfterSlide()` sin slide → `playRandomSequence()`, o sea un cambio de video espurio a ~duration+5s en la primera carga si el contenido trae `audioSourceUrl` (Noticias). Observar 30 s la primera carga sin interactuar.
+4. Menor registrado: el `<video>` del overlay de intro está hard-muteado (`VideoSection.tsx:803`, `handleIntroMetadata` en `:515` sin usar), o sea el branding **sonoro** de la intro hoy no suena ni antes ni después de P2. Task 3 ahorra descarga y pantalla negra; el audio de la intro es un tema aparte que hay que decidir.
 
 - [ ] **Step 4: Gate final de suite + push** (solo si el gate visual de Preparación quedó aprobado; si Matías pidió 300 kbps u otra variante, se vuelve a Task 1 editando `-maxrate`/`-bufsize` en `scripts/recode-intros.sh` y se repite Task 1 Step 5)
 
