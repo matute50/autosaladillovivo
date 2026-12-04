@@ -116,7 +116,7 @@ test('cada intro es H.264 yuv420p 1280x720 con pista AAC', () => {
 - [ ] **Step 2: Correr el test y confirmar que falla**
 
 Run: `node --test tests/frontend/intro_assets_budget.test.cjs`
-Expected: FAIL en los tres tests (intro1 pesa 1582 KB; `noticias.mp4` 4648 KB; moov/mdat y pix_fmt de los originales).
+Expected: FAIL solo el test de presupuesto (`intro1.mp4` 1546 KiB, `noticias.mp4` 4539 KiB). Los otros dos tests pasan contra los originales: ya tenían faststart (moov antes que mdat) y ya eran H.264/yuv420p/1280x720 + AAC. El defecto real de los intros era peso/bitrate, no contenedor ni pix_fmt. (Corregido tras la review de Task 1: la predicción original de "FAIL en los tres" era falsa y hubiera hecho declarar un fallo en Task 6.)
 
 - [ ] **Step 3: Escribir `scripts/recode-intros.sh`** (la receta es valor de la spec §8, no elección del builder)
 
