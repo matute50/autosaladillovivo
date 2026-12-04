@@ -474,7 +474,7 @@ Expected: FAIL (no hay atributo `preload`).
 - [ ] **Step 4: Correr la suite completa y lint**
 
 Run: `npm run test:frontend` → Expected: `fail 0`.
-Run: `npx eslint --ext .tsx src/components/layout/VideoSection.tsx` → Expected: 0 problems.
+Run: `npx eslint --ext .tsx src/components/layout/VideoSection.tsx` → Expected: **14 errores, todos preexistentes** (medido en 0e71d24: 14 problems, `no-empty` + `no-unused-vars` de `err` en `catch {}`; baseline de la rama, no introducidos por este task). El criterio es 0 errores NUEVOS, no 0 en el archivo. Corregido tras la revisión del plan: el texto original pedía 0.
 
 - [ ] **Step 5: Commit**
 
