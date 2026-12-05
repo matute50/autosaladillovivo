@@ -19,7 +19,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
   const { data: article } = await supabase
     .from('articles')
-    .select('titulo, description, og_image_url') 
+    .select('title, description, og_image_url')
     .eq('slug', slug)
     .single();
 
@@ -30,26 +30,26 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   }
 
   return {
-    title: article.titulo,
+    title: article.title,
     description: article.description,
     openGraph: {
-      title: article.titulo,
+      title: article.title,
       description: article.description,
       type: 'article',
       images: [
         {
-          url: article.og_image_url, 
+          url: article.og_image_url,
           width: 1200,
           height: 628,
-          alt: article.titulo,
+          alt: article.title,
         },
       ],
     },
     twitter: {
       card: 'summary_large_image',
-      title: article.titulo,
+      title: article.title,
       description: article.description,
-      images: [article.og_image_url],  
+      images: [article.og_image_url],
     },
   };
 }
@@ -67,7 +67,7 @@ export default async function NoticiaPage({ params }: Props) {
   // 1. Buscamos los datos de la noticia con campos específicos
   const { data: rawArticle, error } = await supabase
     .from('articles')
-    .select('id, titulo, contenido, description, slug, featureStatus, created_at, updatedAt, autor, categoria, image_url, audio_url')
+    .select('id, title, text, description, slug, featureStatus, created_at, updatedAt, image_url, audio_url, titulo_gancho_imagen')
     .eq('slug', slug)
     .single();
 
@@ -79,19 +79,20 @@ export default async function NoticiaPage({ params }: Props) {
   // 2. Mapeamos los datos crudos a nuestra interfaz Article
   const article: Article = {
     id: rawArticle.id,
-    titulo: rawArticle.titulo,
+    titulo: rawArticle.title,
     slug: rawArticle.slug,
     description: rawArticle.description,
-    resumen: rawArticle.contenido ? rawArticle.contenido.substring(0, 150) + (rawArticle.contenido.length > 150 ? '...' : '') : '',
-    contenido: rawArticle.contenido || '',
+    resumen: rawArticle.text ? rawArticle.text.substring(0, 150) + (rawArticle.text.length > 150 ? '...' : '') : '',
+    contenido: rawArticle.text || '',
     fecha: rawArticle.created_at,
     created_at: rawArticle.created_at,
     updatedAt: rawArticle.updatedAt,
-    autor: rawArticle.autor,
-    categoria: rawArticle.categoria,
+    autor: 'Equipo Editorial',
+    categoria: null,
     imageUrl: rawArticle.image_url || '',
     featureStatus: rawArticle.featureStatus,
     audio_url: rawArticle.audio_url,
+    titulo_gancho_imagen: rawArticle.titulo_gancho_imagen,
   };
 
   // 3. Renderizamos el COMPONENTE DE CLIENTE y le pasamos el objeto Article
