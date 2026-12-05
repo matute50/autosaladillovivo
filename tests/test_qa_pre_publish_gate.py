@@ -1,4 +1,4 @@
-"""Tests para el QA agent: gate pre-publicación."""
+"""Tests para el QA agent: gate pre-publicación (con verificación de tamaño)."""
 import unittest
 from unittest.mock import patch, Mock
 
@@ -16,7 +16,7 @@ class TestQAPrePublicationGate(unittest.TestCase):
         cls.auditor = QAAuditor(cls.config)
 
     def test_gate_passes_with_valid_fields(self):
-        """Un artículo con gancho, imagen 200 y audio > 0 bytes pasa el gate."""
+        """Un artículo con gancho, imagen 200 grande y audio 200 grande pasa el gate."""
         from agents.qa_agent import QAAuditor
 
         article = {
@@ -27,7 +27,13 @@ class TestQAPrePublicationGate(unittest.TestCase):
             'audio_url': 'https://example.com/audio.mp3',
         }
 
-        with patch.object(QAAuditor, '_check_http', return_value=200):
+        def mock_detail(url, timeout=5):
+            """Devuelve (200, 250KB) para cualquier URL válida."""
+            if url:
+                return (200, 250 * 1024)
+            return (-1, 0)
+
+        with patch.object(QAAuditor, '_check_http_detail', side_effect=mock_detail):
             res = self.auditor.audit_pre_publication(article)
 
         self.assertEqual(res.severity, 'ok', f"Expected ok, got {res.severity}: {[i for i in res.issues]}")
@@ -44,11 +50,17 @@ class TestQAPrePublicationGate(unittest.TestCase):
             'audio_url': 'https://example.com/audio.mp3',
         }
 
-        with patch.object(QAAuditor, '_check_http', return_value=200):
+        def mock_detail(url, timeout=5):
+            if url:
+                return (200, 250 * 1024)
+            return (-1, 0)
+
+        with patch.object(QAAuditor, '_check_http_detail', side_effect=mock_detail):
             res = self.auditor.audit_pre_publication(article)
 
         gancho_issues = [i for i in res.issues if i['field'] == 'titulo_gancho_imagen']
         self.assertTrue(gancho_issues, "No se reportó gancho vacío")
+        self.assertEqual(gancho_issues[0]['severity'], 'error')
 
     def test_gate_fails_on_404_image(self):
         """Una imagen 404 debe fallar el gate."""
@@ -62,16 +74,17 @@ class TestQAPrePublicationGate(unittest.TestCase):
             'audio_url': 'https://example.com/audio.mp3',
         }
 
-        def mock_check_http(url, timeout=5):
+        def mock_detail(url, timeout=5):
             if 'missing' in url:
-                return 404
-            return 200
+                return (404, 0)
+            return (200, 250 * 1024)
 
-        with patch.object(QAAuditor, '_check_http', side_effect=mock_check_http):
+        with patch.object(QAAuditor, '_check_http_detail', side_effect=mock_detail):
             res = self.auditor.audit_pre_publication(article)
 
         img_issues = [i for i in res.issues if i['field'] == 'image_url']
         self.assertTrue(img_issues, "No se reportó imagen 404")
+        self.assertEqual(img_issues[0]['severity'], 'error')
 
     def test_gate_fails_on_zero_byte_audio(self):
         """Un audio de 0 bytes debe fallar el gate."""
@@ -85,16 +98,17 @@ class TestQAPrePublicationGate(unittest.TestCase):
             'audio_url': 'https://example.com/audio.mp3',
         }
 
-        def mock_check_http(url, timeout=5):
+        def mock_detail(url, timeout=5):
             if 'audio' in url:
-                return 0  # 0 = content-length 0
-            return 200
+                return (0, 0)  # 0 bytes sentinel
+            return (200, 250 * 1024)
 
-        with patch.object(QAAuditor, '_check_http', side_effect=mock_check_http):
+        with patch.object(QAAuditor, '_check_http_detail', side_effect=mock_detail):
             res = self.auditor.audit_pre_publication(article)
 
         audio_issues = [i for i in res.issues if i['field'] == 'audio_url']
         self.assertTrue(audio_issues, "No se reportó audio de 0 bytes")
+        self.assertEqual(audio_issues[0]['severity'], 'error')
 
     def test_gate_no_audio_url_passes(self):
         """Un artículo sin audio_url (no se generó) no debe fallar el gate."""
@@ -108,11 +122,81 @@ class TestQAPrePublicationGate(unittest.TestCase):
             # No hay audio_url
         }
 
-        with patch.object(QAAuditor, '_check_http', return_value=200):
+        def mock_detail(url, timeout=5):
+            if url:
+                return (200, 250 * 1024)
+            return (-1, 0)
+
+        with patch.object(QAAuditor, '_check_http_detail', side_effect=mock_detail):
             res = self.auditor.audit_pre_publication(article)
 
         audio_issues = [i for i in res.issues if i['field'] == 'audio_url']
         self.assertEqual(len(audio_issues), 0, f"No debe haber issues de audio: {audio_issues}")
+
+    def test_image_too_small_triggers_warning(self):
+        """Una imagen de 5KB (thumbnail) debe generar warning."""
+        from agents.qa_agent import QAAuditor
+
+        article = {
+            'id': 1,
+            'title': 'Prueba',
+            'titulo_gancho_imagen': 'Obras en el centro de Saladillo hoy',
+            'image_url': 'https://example.com/tiny.jpg',
+            'audio_url': 'https://example.com/audio.mp3',
+        }
+
+        def mock_detail(url, timeout=5):
+            if 'tiny' in url:
+                return (200, 5 * 1024)  # 5KB
+            return (200, 250 * 1024)
+
+        with patch.object(QAAuditor, '_check_http_detail', side_effect=mock_detail):
+            res = self.auditor.audit_pre_publication(article)
+
+        img_issues = [i for i in res.issues if i['field'] == 'image_url']
+        self.assertTrue(img_issues, "No se reportó imagen chica")
+        self.assertEqual(img_issues[0]['severity'], 'warning')
+        self.assertIn('thumb', img_issues[0]['message'].lower())
+
+    def test_audio_too_short_triggers_error(self):
+        """Un audio de 20KB (< 50KB mínimo) debe generar error."""
+        from agents.qa_agent import QAAuditor
+
+        article = {
+            'id': 1,
+            'title': 'Prueba',
+            'titulo_gancho_imagen': 'Obras en el centro de Saladillo hoy',
+            'image_url': 'https://example.com/img.jpg',
+            'audio_url': 'https://example.com/audio.mp3',
+        }
+
+        def mock_detail(url, timeout=5):
+            if 'audio' in url:
+                return (200, 20 * 1024)  # 20KB — por debajo del mínimo de 50KB
+            return (200, 250 * 1024)
+
+        with patch.object(QAAuditor, '_check_http_detail', side_effect=mock_detail):
+            res = self.auditor.audit_pre_publication(article)
+
+        audio_issues = [i for i in res.issues if i['field'] == 'audio_url']
+        self.assertTrue(audio_issues, "No se reportó audio corto")
+        self.assertEqual(audio_issues[0]['severity'], 'error')
+        self.assertIn('corto', audio_issues[0]['message'].lower())
+
+    def test_check_http_legacy_still_works(self):
+        """El método legacy _check_http sigue devolviendo int."""
+        from agents.qa_agent import QAAuditor
+
+        def mock_detail(url, timeout=5):
+            if url and 'audio' in url:
+                return (0, 0)  # 0 bytes
+            return (200, 250 * 1024)
+
+        with patch.object(QAAuditor, '_check_http_detail', side_effect=mock_detail):
+            status = self.auditor._check_http('https://example.com/img.jpg')
+            self.assertEqual(status, 200)
+            status = self.auditor._check_http('https://example.com/audio.mp3')
+            self.assertEqual(status, 0)
 
 
 if __name__ == '__main__':

@@ -598,28 +598,47 @@ class QAAuditor:
     def _check_http(self, url: str, timeout: int = 5) -> int:
         """
         Hace un HEAD request a la URL y devuelve el código HTTP.
-        200 = OK, 404 = no existe, 0 = audio de 0 bytes (no se puede medir con HEAD).
-        Si no hay requests disponible, devuelve -1 (no se pudo verificar).
+        200 = OK, 404 = no existe, 0 = audio de 0 bytes, -1 = no se pudo verificar.
+        Legacy: solo devuelve el status. Usar _check_http_detail para tamaño.
+        """
+        status, _ = self._check_http_detail(url, timeout)
+        if status == 200:
+            # Para audio con Content-Length 0, devolver el sentinel 0
+            if 'audio' in url.lower() or url.lower().endswith(('.mp3', '.wav', '.ogg')):
+                pass  # El detalle ya lo maneja
+        return status
+
+    def _check_http_detail(self, url: str, timeout: int = 5) -> tuple:
+        """
+        Hace un HEAD request y devuelve (status_code, content_length_bytes).
+        - (200, N) = OK con N bytes
+        - (404, 0) = no existe
+        - (0, 0)   = audio de 0 bytes (sentinel)
+        - (-1, 0)  = no se pudo verificar (timeout, sin requests, etc.)
         """
         if not HAS_REQUESTS or not url:
-            return -1
+            return (-1, 0)
         try:
             r = requests.head(url, timeout=timeout, allow_redirects=True)
-            # Para audio, verificar Content-Length
-            if 'audio' in url.lower() or url.lower().endswith(('.mp3', '.wav', '.ogg')):
-                cl = int(r.headers.get('Content-Length', 0) or 0)
-                if cl == 0:
-                    return 0  # 0 bytes
-            return r.status_code
+            cl = int(r.headers.get('Content-Length', 0) or 0)
+            # Para audio: si Content-Length == 0, devolver sentinel (0, 0)
+            if ('audio' in url.lower() or url.lower().endswith(('.mp3', '.wav', '.ogg'))):
+                if r.status_code == 200 and cl == 0:
+                    return (0, 0)
+            return (r.status_code, cl)
         except Exception:
-            return -1  # No se pudo verificar
+            return (-1, 0)
+
+    # ── Umbrales de tamaño ──────────────────────────────────────────────────
+    _IMG_MIN_SIZE_BYTES = 10 * 1024    # 10KB — debajo, probable thumbnail/corrupta
+    _AUDIO_MIN_SIZE_BYTES = 50 * 1024  # 50KB — debajo, audio probablemente vacío/corto
 
     def audit_pre_publication(self, article: Dict) -> QAResult:
         """
         Gate de QA ANTES de publicar. Verifica:
-        1. titulo_gancho_imagen no está vacío
-        2. image_url responde 200
-        3. audio_url responde 200 y > 0 bytes
+        1. titulo_gancho_imagen no está vacío y es coherente
+        2. image_url responde 200 y ≥ 10KB
+        3. audio_url responde 200 y ≥ 50KB
 
         Devuelve un QAResult. Si severity == 'error', el orchestrator NO publica.
         Si severity == 'warning', se publica pero se loguea.
@@ -640,10 +659,10 @@ class QAAuditor:
             if not ok:
                 res.add_issue('titulo_gancho_imagen', 'warning', tip)
 
-        # 2. Imagen accesible
+        # 2. Imagen accesible y de tamaño suficiente
         img_url = article.get('image_url', '')
         if img_url:
-            status = self._check_http(img_url)
+            status, size = self._check_http_detail(img_url)
             if status == 404:
                 res.add_issue('image_url', 'error',
                               f'Imagen 404: {img_url[:80]}')
@@ -653,16 +672,19 @@ class QAAuditor:
             elif status != 200:
                 res.add_issue('image_url', 'warning',
                               f'Imagen respondió {status} (esperado 200)')
+            elif size > 0 and size < self._IMG_MIN_SIZE_BYTES:
+                res.add_issue('image_url', 'warning',
+                              f'Imagen muy chica ({size//1024}KB) — probable thumbnail o corrupta')
         else:
             # Sin imagen: es un error solo si no hay og_image_url
             if not article.get('og_image_url'):
                 res.add_issue('image_url', 'error',
                               'Falta image_url y og_image_url')
 
-        # 3. Audio no está vacío (solo si hay audio_url)
+        # 3. Audio no está vacío y tiene tamaño razonable
         audio_url = article.get('audio_url', '')
         if audio_url:
-            status = self._check_http(audio_url)
+            status, size = self._check_http_detail(audio_url)
             if status == 0:
                 res.add_issue('audio_url', 'error',
                               'Audio de 0 bytes — no se generó correctamente')
@@ -675,6 +697,9 @@ class QAAuditor:
             elif status != 200:
                 res.add_issue('audio_url', 'warning',
                               f'Audio respondió {status} (esperado 200)')
+            elif size > 0 and size < self._AUDIO_MIN_SIZE_BYTES:
+                res.add_issue('audio_url', 'error',
+                              f'Audio muy corto ({size//1024}KB) — probablemente vacío o truncado')
         # Si no hay audio_url, no es error: el pipeline puede publicarlo sin audio.
 
         return res
