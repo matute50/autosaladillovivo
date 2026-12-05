@@ -464,6 +464,25 @@ class OrchestratorAgent:
 
         logger.info(f"✅ [PASO 6/7] Base de datos actualizada: {updated_count}/{len(modified_list)} artículos.")
 
+        # ── Gate de QA Pre-Publicación ── Verifica gancho, imagen y audio ANTES de publicar
+        if self.qa and modified_list:
+            gate_results = [self.qa.audit_pre_publication(a) for a in modified_list]
+            gate_blocked = [a for a, r in zip(modified_list, gate_results) if r.severity == 'error']
+            gate_warned = [a for a, r in zip(modified_list, gate_results) if r.severity == 'warning']
+            if gate_blocked:
+                logger.warning(f"  [QA-PrePub] Bloqueados por error: {len(gate_blocked)}/{len(modified_list)}")
+                for a, r in zip(modified_list, gate_results):
+                    if r.severity == 'error':
+                        issues_str = '; '.join(f"{i['field']}:{i['message']}" for i in r.issues if i['severity'] == 'error')
+                        logger.warning(f"    ✗ {a.get('title','?')[:50]} → {issues_str}")
+            if gate_warned:
+                logger.info(f"  [QA-PrePub] Alertas: {len(gate_warned)} artículos publican con warning")
+            # Filtrar: solo publican los que no están bloqueados
+            if gate_blocked:
+                blocked_ids = {a.get('id') for a in gate_blocked}
+                modified_list = [a for a in modified_list if a.get('id') not in blocked_ids]
+                logger.info(f"  [QA-PrePub] Lista de publicación reducida a {len(modified_list)} artículos")
+
         # ----------------------------------------------------------------------
         # PASO 7: FINALMENTE PUBLICAR
         # ----------------------------------------------------------------------

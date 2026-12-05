@@ -594,6 +594,91 @@ class QAAuditor:
             logger.error(f"[QA-DupImg] Excepción: {e}")
             return {'status': 'error', 'exception': str(e)}
 
+    # ── Gate de QA pre-publicación ──────────────────────────────────────────
+    def _check_http(self, url: str, timeout: int = 5) -> int:
+        """
+        Hace un HEAD request a la URL y devuelve el código HTTP.
+        200 = OK, 404 = no existe, 0 = audio de 0 bytes (no se puede medir con HEAD).
+        Si no hay requests disponible, devuelve -1 (no se pudo verificar).
+        """
+        if not HAS_REQUESTS or not url:
+            return -1
+        try:
+            r = requests.head(url, timeout=timeout, allow_redirects=True)
+            # Para audio, verificar Content-Length
+            if 'audio' in url.lower() or url.lower().endswith(('.mp3', '.wav', '.ogg')):
+                cl = int(r.headers.get('Content-Length', 0) or 0)
+                if cl == 0:
+                    return 0  # 0 bytes
+            return r.status_code
+        except Exception:
+            return -1  # No se pudo verificar
+
+    def audit_pre_publication(self, article: Dict) -> QAResult:
+        """
+        Gate de QA ANTES de publicar. Verifica:
+        1. titulo_gancho_imagen no está vacío
+        2. image_url responde 200
+        3. audio_url responde 200 y > 0 bytes
+
+        Devuelve un QAResult. Si severity == 'error', el orchestrator NO publica.
+        Si severity == 'warning', se publica pero se loguea.
+        """
+        res = QAResult(
+            article_id=article.get('id'),
+            title=article.get('title', ''),
+            image_url=article.get('image_url', ''),
+        )
+
+        # 1. Gancho de imagen
+        gancho = article.get('titulo_gancho_imagen', '')
+        if not gancho or not gancho.strip():
+            res.add_issue('titulo_gancho_imagen', 'error',
+                          'titulo_gancho_imagen vacío — no hay gancho para la miniatura')
+        else:
+            ok, tip = _gancho_is_coherent(gancho)
+            if not ok:
+                res.add_issue('titulo_gancho_imagen', 'warning', tip)
+
+        # 2. Imagen accesible
+        img_url = article.get('image_url', '')
+        if img_url:
+            status = self._check_http(img_url)
+            if status == 404:
+                res.add_issue('image_url', 'error',
+                              f'Imagen 404: {img_url[:80]}')
+            elif status == -1:
+                res.add_issue('image_url', 'warning',
+                              f'No se pudo verificar imagen (timeout o sin requests)')
+            elif status != 200:
+                res.add_issue('image_url', 'warning',
+                              f'Imagen respondió {status} (esperado 200)')
+        else:
+            # Sin imagen: es un error solo si no hay og_image_url
+            if not article.get('og_image_url'):
+                res.add_issue('image_url', 'error',
+                              'Falta image_url y og_image_url')
+
+        # 3. Audio no está vacío (solo si hay audio_url)
+        audio_url = article.get('audio_url', '')
+        if audio_url:
+            status = self._check_http(audio_url)
+            if status == 0:
+                res.add_issue('audio_url', 'error',
+                              'Audio de 0 bytes — no se generó correctamente')
+            elif status == 404:
+                res.add_issue('audio_url', 'error',
+                              f'Audio 404: {audio_url[:80]}')
+            elif status == -1:
+                res.add_issue('audio_url', 'warning',
+                              f'No se pudo verificar audio (timeout o sin requests)')
+            elif status != 200:
+                res.add_issue('audio_url', 'warning',
+                              f'Audio respondió {status} (esperado 200)')
+        # Si no hay audio_url, no es error: el pipeline puede publicarlo sin audio.
+
+        return res
+
     # ── Verificación de cron jobs ────────────────────────────────────────────
     def check_cron_health(self) -> Dict:
         """

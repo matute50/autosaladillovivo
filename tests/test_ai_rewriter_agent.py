@@ -70,6 +70,62 @@ class AiRewriterAgentTests(unittest.TestCase):
         trimmed = self.agent._clamp_title_to_max_words(title, max_words=14)
         self.assertCoherentClamp(trimmed, 14, title)
 
+    # ------------------------------------------------------------------
+    # Nuevos tests: resolución de key Gemini + fallback completo
+    # ------------------------------------------------------------------
+
+    def test_gemini_provider_has_key_from_bank(self):
+        """Si GEMINI_API_KEY (singular) no existe, el provider Gemini debe
+        resolver su key del banco GEMINI_API_KEY_NN. Sin esto, Gemini queda
+        muerto y el rewriter siempre usa Groq como P1."""
+        key = self.agent.providers['gemini'].get('key')
+        self.assertIsNotNone(
+            key,
+            "Gemini provider no tiene key: el banco GEMINI_API_KEY_NN no fue resuelto. "
+            "Sin una key, Gemini es siempre 'key=None' y se saltea."
+        )
+
+    def test_fallback_produces_gancho_imagen(self):
+        """El fallback heurístico debe producir un titulo_gancho_imagen
+        que pase el _gancho_gate. Sin este campo, el downstream usa
+        'titulo_optimizado' que no es el mismo formato."""
+        title = "Obras viales: el municipio de Saladillo inaugura el nuevo acceso a la zona industrial"
+        content = "El municipio de Saladillo inauguró este viernes el nuevo acceso a la zona industrial, " \
+                  "una obra de 3 kilómetros que mejora el tránsito y los accesos."
+        result = self.agent.local_heuristic_fallback(title, content)
+        gancho = result.get('titulo_gancho_imagen', '')
+        self.assertTrue(gancho, "El fallback no produce titulo_gancho_imagen")
+        ok, motivo = self.agent._gancho_gate(gancho)
+        self.assertTrue(ok, f"El gancho del fallback no pasa el gate: {motivo}")
+
+    def test_fallback_produces_radial_title(self):
+        """El fallback heurístico debe producir un titulo_radial de ≤ 12
+        palabras para el TTS. Sin este campo, el downstream cae al
+        titulo original (que puede ser de 20+ palabras)."""
+        title = "Obras viales: el municipio de Saladillo inaugura el nuevo acceso a la zona industrial"
+        content = "El municipio de Saladillo inauguró el nuevo acceso a la zona industrial."
+        result = self.agent.local_heuristic_fallback(title, content)
+        radial = result.get('titulo_radial', '')
+        self.assertTrue(radial, "El fallback no produce titulo_radial")
+        self.assertLessEqual(
+            len(radial.split()), 12,
+            f"titulo_radial excede 12 palabras: {radial!r}"
+        )
+
+    def test_fallback_content_is_condensed(self):
+        """El contenido del fallback debe estar condensado (target 105 palabras)
+        y no ser el texto original completo."""
+        title = "Obras en el centro"
+        long_content = " ".join(
+            f"Oración de prueba número {i} sobre el tema local de Saladillo."
+            for i in range(60)
+        )
+        result = self.agent.local_heuristic_fallback(title, long_content)
+        condensed = result.get('contenido_optimizado', '')
+        self.assertTrue(condensed)
+        self.assertLess(len(condensed.split()), 150,
+                        "El contenido condensado excede 150 palabras (debería ser ≤ ~105)")
+
 
 if __name__ == '__main__':
     unittest.main()

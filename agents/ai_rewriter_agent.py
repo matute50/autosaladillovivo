@@ -140,6 +140,19 @@ class AiRewriterAgent:
             },
         }
 
+        # --- Resolución de key Gemini desde el banco GEMINI_API_KEY_NN ---
+        # El rewriter usa gemini-2.5-flash (texto), que es un modelo DIFERENTE
+        # del gemini-3.8-flash-tts (audio) usado por el TTS rotator.
+        # Si no hay GEMINI_API_KEY singular, buscamos en el banco del TTS
+        # para que Gemini sea P1 en vez de Groq.
+        if not self.providers['gemini']['key']:
+            for i in range(1, 15):
+                k = self.env.get(f'GEMINI_API_KEY_{i:02d}') or self.env.get(f'GEMINI_API_KEY_{i}')
+                if k:
+                    self.providers['gemini']['key'] = k
+                    logger.info("Gemini key resuelta del banco: GEMINI_API_KEY_%02d", i)
+                    break
+
     # Cierre prohibido en un titular: preposiciones, conjunciones y artículos sueltos.
     _DANGLING_WORDS = {
         'y', 'o', 'u', 'e', 'de', 'del', 'al', 'a', 'con', 'en', 'para', 'por', 'que',
@@ -708,6 +721,8 @@ RESPONDE EXCLUSIVAMENTE CON UN OBJETO JSON VÁLIDO CON ESTA ESTRUCTURA EXACTA:
         # Limpiar y condensar a título gancho de MÁXIMO 14 PALABRAS
         clean_title = re.sub(r'[\r\n]+', ' ', title).strip()
         hook_title = self._clamp_title_to_max_words(clean_title, max_words=14)
+        # Título radial para TTS: clamp más estricto a 12 palabras
+        radial_title = self._clamp_title_to_max_words(clean_title, max_words=12)
 
         paragraphs = [p.strip() for p in content.split('\n') if len(p.strip()) > 30]
         if not paragraphs:
@@ -731,6 +746,8 @@ RESPONDE EXCLUSIVAMENTE CON UN OBJETO JSON VÁLIDO CON ESTA ESTRUCTURA EXACTA:
 
         return {
             'titulo_optimizado': strip_media_mentions(hook_title),
+            'titulo_gancho_imagen': strip_media_mentions(hook_title),
+            'titulo_radial': strip_media_mentions(radial_title),
             'contenido_optimizado': strip_media_mentions(condensed_body).strip(),
             'meta_description': meta_desc,
             'palabras_clave': keywords,

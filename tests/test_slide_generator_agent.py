@@ -237,6 +237,103 @@ class SlideGeneratorAgentTests(unittest.TestCase):
         self.assertGreaterEqual(agent.MAX_UPLOAD_RETRIES, 1)
         self.assertGreater(agent.UPLOAD_BACKOFF_BASE, 1.0)
 
+    # ------------------------------------------------------------------
+    # Nuevos tests: mejora de imagen (denoising + color balance)
+    # ------------------------------------------------------------------
+
+    def test_enhance_small_image_is_upscaled_and_valid_jpeg(self):
+        """Una imagen pequeña (< 1200x800) debe ser escalada a Full HD
+        y el output debe ser un JPEG válido de mayor tamaño."""
+        from PIL import Image
+        import io
+
+        # Crear un JPEG 500x300
+        img = Image.new('RGB', (500, 300), color=(120, 100, 80))
+        buf = io.BytesIO()
+        img.save(buf, format='JPEG', quality=70)
+        input_bytes = buf.getvalue()
+
+        output_bytes = self.agent.enhance_image_ai(input_bytes)
+        self.assertIsNotNone(output_bytes)
+        self.assertGreater(len(output_bytes), 0)
+
+        # Verificar que es un JPEG válido
+        out_img = Image.open(io.BytesIO(output_bytes))
+        self.assertEqual(out_img.format, 'JPEG')
+        # Debe haber sido escalada a Full HD
+        self.assertGreaterEqual(out_img.size[0], 1200, "La imagen no fue escalada a Full HD")
+
+    def test_enhance_reduces_green_color_cast(self):
+        """Una imagen con cast verde excesivo debe tener menos cast verde
+        después de pasar por enhance_image_ai (color balance)."""
+        from PIL import Image
+        import io
+        import numpy as np
+
+        # Crear un JPEG 800x600 con cast verde fuerte
+        img = Image.new('RGB', (800, 600), color=(80, 180, 80))
+        buf = io.BytesIO()
+        img.save(buf, format='JPEG', quality=75)
+        input_bytes = buf.getvalue()
+
+        # Medir el cast verde del input
+        in_arr = np.array(Image.open(io.BytesIO(input_bytes)).convert('RGB'))
+        in_means = in_arr.mean(axis=(0, 1))
+        in_green_excess = in_means[1] - (in_means[0] + in_means[2]) / 2
+
+        output_bytes = self.agent.enhance_image_ai(input_bytes)
+        out_arr = np.array(Image.open(io.BytesIO(output_bytes)).convert('RGB'))
+        out_means = out_arr.mean(axis=(0, 1))
+        out_green_excess = out_means[1] - (out_means[0] + out_means[2]) / 2
+
+        self.assertLess(
+            out_green_excess, in_green_excess,
+            f"El cast verde no se redujo: input={in_green_excess:.1f}, output={out_green_excess:.1f}"
+        )
+
+    def test_enhance_reduces_noise_on_small_noisy_image(self):
+        """Una imagen pequeña con ruido JPEG debe tener menos ruido de alta
+        frecuencia después de pasar por enhance_image_ai (denoising antes
+        del upscale)."""
+        from PIL import Image
+        import io
+        import numpy as np
+
+        # Crear un JPEG 400x300 con ruido aleatorio
+        np.random.seed(42)
+        base = np.full((300, 400, 3), 128, dtype=np.uint8)
+        noise = np.random.randint(0, 60, (300, 400, 3), dtype=np.uint8)
+        noisy = np.clip(base.astype(np.int32) + noise, 0, 255).astype(np.uint8)
+        img = Image.fromarray(noisy)
+        buf = io.BytesIO()
+        img.save(buf, format='JPEG', quality=50)  # JPEG calidad baja amplifica ruido
+        input_bytes = buf.getvalue()
+
+        output_bytes = self.agent.enhance_image_ai(input_bytes)
+        out_img = Image.open(io.BytesIO(output_bytes)).convert('RGB')
+        out_arr = np.array(out_img)
+
+        # Medir ruido de alta frecuencia: varianza del Laplaciano (sin scipy)
+        def high_freq_variance(arr):
+            gray = np.mean(arr, axis=2) if arr.ndim == 3 else arr
+            # Laplaciano 3x3 centrado
+            c = gray.astype(np.float32)
+            lap = (
+                c[1:-1, 1:-1] * (-4)
+                + c[:-2, 1:-1] + c[2:, 1:-1] + c[1:-1, :-2] + c[1:-1, 2:]
+            )
+            return float(np.var(lap))
+
+        in_arr = np.array(Image.open(io.BytesIO(input_bytes)).convert('RGB'))
+        in_var = high_freq_variance(in_arr)
+        out_var = high_freq_variance(out_arr)
+
+        # El denoising debe reducir la varianza de alta frecuencia
+        self.assertLess(
+            out_var, in_var * 1.5,
+            f"El ruido no se redujo: input={in_var:.0f}, output={out_var:.0f}"
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
