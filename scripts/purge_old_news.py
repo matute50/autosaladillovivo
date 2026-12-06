@@ -155,7 +155,8 @@ def delete_rows(url_base, key, table, ids, confirm):
 
 
 def delete_storage(url_base, key, refs, confirm):
-    ok, fail = 0, 0
+    """DELETE de objetos. 404/no_found es idempotente: el objetivo ya está logrado."""
+    ok, missing, fail = 0, 0, 0
     for bucket, path in refs:
         if not confirm:
             ok += 1
@@ -165,12 +166,16 @@ def delete_storage(url_base, key, refs, confirm):
                        method='DELETE', want_status=True)
         if st in (200, 204):
             ok += 1
+        elif st in (404, 400) and ('not_found' in body or 'NoSuchKey' in body):
+            missing += 1
+            if missing <= 10:
+                print(f'  INFO storage {bucket}/{path}: ya no existía (HTTP {st})')
         else:
             fail += 1
             if fail <= 10:
                 print(f'  WARNING storage {bucket}/{path}: HTTP {st} {body[:120]}')
         time.sleep(0.05)
-    return ok, fail
+    return ok, fail, missing
 
 
 def collect_live_refs(url_base, key):
@@ -315,12 +320,13 @@ def main():
     # ejecutar
     summary = {'cutoff': cutoff, 'dry_run': not confirm,
                'articles': 0, 'news': 0, 'slides': 0,
-               'storage_deleted': 0, 'storage_failed': 0,
+               'storage_deleted': 0, 'storage_failed': 0, 'storage_missing': 0,
                'orphans_deleted': 0, 'orphans_kept': 0}
     if refs and not args.no_storage:
-        ok, fail = delete_storage(url_base, key, refs, confirm)
+        ok, fail, missing = delete_storage(url_base, key, refs, confirm)
         summary['storage_deleted'], summary['storage_failed'] = ok, fail
-        print(f'[purge] storage: {ok} borrados, {fail} fallos')
+        summary['storage_missing'] = missing
+        print(f'[purge] storage: {ok} borrados, {fail} fallos, {missing} ya inexistentes')
     if args.sweep_orphans and not args.no_storage:
         od, ok_ = sweep_orphans(url_base, key, args.days, confirm)
         summary['orphans_deleted'], summary['orphans_kept'] = od, ok_
