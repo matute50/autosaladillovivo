@@ -1,5 +1,7 @@
+import json
+import requests
+from typing import Dict
 import pytest
-import os
 from agents.reencadre_advisor_agent import advisor_enabled, parse_advice
 
 def test_advisor_enabled_flag_semantics():
@@ -48,3 +50,86 @@ def test_parse_advice_discards_impossible_boxes():
 
 def test_parse_advice_invalid_json_returns_none():
     assert parse_advice("not json", 100, 100) is None
+
+
+# ── Task 2: visión Gemini + advise_reencadre ────────────────────────────────
+
+VALID_ADVICE_JSON = json.dumps({
+    "intent": "contexto",
+    "probatory_boxes": [{"x": 50, "y": 50, "w": 200, "h": 100, "label": "cartel"}],
+    "focus_hint": [40.0, 45.0],
+    "scale_cap": 1.05,
+    "forbidden_flags": [],
+    "rationale": "multitud: mantener evidencia de escala",
+})
+
+
+def _gemini_body(text: str) -> Dict:
+    return {"candidates": [{"content": {"parts": [{"text": text}]}}]}
+
+
+def test_resolve_gemini_key_from_env_and_bank():
+    from agents.reencadre_advisor_agent import resolve_gemini_key
+    assert resolve_gemini_key({"GEMINI_API_KEY": "k-single"}) == "k-single"
+    assert resolve_gemini_key({"GEMINI_API_KEY_03": "k-3", "GEMINI_API_KEY_07": "k-7"}) == "k-3"
+    assert resolve_gemini_key({}) is None
+    # banco sin cero (formato GEMINI_API_KEY_1)
+    assert resolve_gemini_key({"GEMINI_API_KEY_1": "k-1"}) == "k-1"
+
+
+def test_advise_reencadre_skips_when_flag_off(monkeypatch):
+    import agents.reencadre_advisor_agent as ra
+    called = []
+    monkeypatch.setattr(ra, "_post_json", lambda *a, **k: called.append(1) or (200, VALID_ADVICE_JSON))
+    assert ra.advise_reencadre(b"img", "Noticia local", 100, 100, env={}) is None
+    assert called == []
+
+
+def test_advise_reencadre_skips_when_headline_empty(monkeypatch):
+    import agents.reencadre_advisor_agent as ra
+    called = []
+    monkeypatch.setattr(ra, "_post_json", lambda *a, **k: called.append(1) or (200, VALID_ADVICE_JSON))
+    assert ra.advise_reencadre(b"img", "", 100, 100, env={"REENCADRE_ADVISOR_ENABLED": "1"}) is None
+    assert called == []
+
+
+def test_advise_reencadre_success(monkeypatch):
+    import agents.reencadre_advisor_agent as ra
+    monkeypatch.setattr(ra, "resolve_gemini_key", lambda env: "k-test")
+    monkeypatch.setattr(ra, "_post_json", lambda *a, **k: (200, json.dumps(_gemini_body(VALID_ADVICE_JSON))))
+    advice = ra.advise_reencadre(b"img", "Noticia local", 800, 600, env={"REENCADRE_ADVISOR_ENABLED": "1"})
+    assert advice["intent"] == "contexto"
+    assert advice["scale_cap"] == 1.05
+
+
+def test_advise_reencadre_429_returns_none(monkeypatch):
+    import agents.reencadre_advisor_agent as ra
+    monkeypatch.setattr(ra, "resolve_gemini_key", lambda env: "k-test")
+    monkeypatch.setattr(ra, "_post_json", lambda *a, **k: (429, "{}"))
+    assert ra.advise_reencadre(b"img", "Noticia local", 100, 100, env={"REENCADRE_ADVISOR_ENABLED": "1"}) is None
+
+
+def test_advise_reencadre_fallback_model_on_500(monkeypatch):
+    import agents.reencadre_advisor_agent as ra
+    monkeypatch.setattr(ra, "resolve_gemini_key", lambda env: "k-test")
+    calls = []
+
+    def fake_post(url, payload, timeout):
+        calls.append(url)
+        if "2.5-flash" in url:
+            return (500, "boom")
+        return (200, json.dumps(_gemini_body(VALID_ADVICE_JSON)))
+
+    monkeypatch.setattr(ra, "_post_json", fake_post)
+    advice = ra.advise_reencadre(b"img", "Noticia local", 100, 100, env={"REENCADRE_ADVISOR_ENABLED": "1"})
+    assert advice is not None and "2.0-flash" in calls[1]
+
+
+def test_call_vision_timeout_returns_none(monkeypatch):
+    import agents.reencadre_advisor_agent as ra
+
+    def fake_post(url, payload, timeout):
+        raise requests.Timeout
+
+    monkeypatch.setattr(ra, "_post_json", fake_post)
+    assert ra.call_vision_gemini(b"img", "p", "k-test") is None
