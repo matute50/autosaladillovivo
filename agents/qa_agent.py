@@ -702,6 +702,19 @@ class QAAuditor:
                               f'Audio muy corto ({size//1024}KB) — probablemente vacío o truncado')
         # Si no hay audio_url, no es error: el pipeline puede publicarlo sin audio.
 
+        # 4. Verificación de flags restrictivas del Reencadre Advisor (si existen)
+        #    last_pan_zoom del orquestador es una lista por foto; en otros flujos viene un dict.
+        pan_zoom = article.get('pan_zoom_config') or article.get('pan_zoom')
+        pan_items = pan_zoom if isinstance(pan_zoom, list) else [pan_zoom] if isinstance(pan_zoom, dict) else []
+        for item in pan_items:
+            advisor_info = item.get('advisor') if isinstance(item, dict) else None
+            if isinstance(advisor_info, dict):
+                flags = advisor_info.get('forbidden_flags', [])
+                if flags:
+                    res.add_issue('reencadre_advisor', 'warning',
+                                  f'ReencadreAdvisor activó banderas restrictivas: {", ".join(flags)}')
+                    break
+
         return res
 
     # ── Verificación de cron jobs ────────────────────────────────────────────

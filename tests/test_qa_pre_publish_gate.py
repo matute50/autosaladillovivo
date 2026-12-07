@@ -199,5 +199,63 @@ class TestQAPrePublicationGate(unittest.TestCase):
             self.assertEqual(status, 0)
 
 
+    def test_advisor_flags_reported_as_warning(self):
+        """Bandera roja del advisor (minors/semantic_risk) → warning, no error: publica pero se loguea."""
+        from agents.qa_agent import QAAuditor
+
+        article = {
+            'id': 7,
+            'title': 'Prueba',
+            'titulo_gancho_imagen': 'Arranque de la obra en el barrio',
+            'image_url': 'https://example.com/img.jpg',
+            'audio_url': 'https://example.com/audio.mp3',
+            'pan_zoom_config': [
+                {'url': 'https://cdn.test/foto.jpg', 'mode': 'static',
+                 'advisor': {'intent': 'retrato con menores', 'forbidden_flags': ['minors']}},
+            ],
+        }
+
+        def mock_detail(url, timeout=5):
+            if url:
+                return (200, 250 * 1024)
+            return (-1, 0)
+
+        with patch.object(QAAuditor, '_check_http_detail', side_effect=mock_detail):
+            res = self.auditor.audit_pre_publication(article)
+
+        adv_issues = [i for i in res.issues if i['field'] == 'reencadre_advisor']
+        self.assertTrue(adv_issues, "No se reportó la bandera del advisor")
+        self.assertEqual(adv_issues[0]['severity'], 'warning')
+        self.assertIn('minors', adv_issues[0]['message'])
+        self.assertEqual(res.severity, 'warning')
+
+    def test_advisor_without_flags_keeps_gate_ok(self):
+        """Advisor sin banderas, advisor ausente o config vieja sin advisor → gate 'ok' intacto."""
+        from agents.qa_agent import QAAuditor
+
+        def mock_detail(url, timeout=5):
+            if url:
+                return (200, 250 * 1024)
+            return (-1, 0)
+
+        base = {
+            'id': 8,
+            'title': 'Prueba',
+            'titulo_gancho_imagen': 'Arranque de la obra en el barrio',
+            'image_url': 'https://example.com/img.jpg',
+            'audio_url': 'https://example.com/audio.mp3',
+        }
+        for extra in (
+            {},                                                             # config vieja, sin pan_zoom
+            {'pan_zoom_config': [{'url': 'x', 'mode': 'zoom_in'}]},       # sin advisor
+            {'pan_zoom_config': [{'url': 'x', 'mode': 'zoom_in',
+                                  'advisor': {'intent': 'contexto', 'forbidden_flags': []}}]},
+        ):
+            article = {**base, **extra}
+            with patch.object(QAAuditor, '_check_http_detail', side_effect=mock_detail):
+                res = self.auditor.audit_pre_publication(article)
+            self.assertEqual(res.severity, 'ok', f"Caso {extra}: {[i for i in res.issues]}")
+
+
 if __name__ == '__main__':
     unittest.main()

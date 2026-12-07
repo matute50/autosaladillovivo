@@ -56,6 +56,7 @@ except ImportError:
 
 # --- Ken Burns seguro: rostros/textos nunca recortados (ver ken_burns_safe.py) ---
 from .ken_burns_safe import build_pan_zoom_config, pad_box as kb_pad_box
+from .reencadre_advisor_agent import advise_reencadre, merge_advisor_boxes
 
 try:
     import numpy as np
@@ -484,7 +485,8 @@ class SlideGeneratorAgent:
         return None
 
     def process_images_for_slide(self, article_id: Union[int, str], image_urls: List[str],
-                                 audio_duration: Optional[float] = None) -> List[Dict]:
+                                 audio_duration: Optional[float] = None,
+                                 headline: Optional[str] = None) -> List[Dict]:
         """
         Procesa, analiza y optimiza imágenes para el slide garantizando MÁXIMA RESOLUCIÓN FULL HD:
         1. Desescala URLs de WordPress a la versión original limpia sin sufijos de recorte (-80x80, etc.).
@@ -585,10 +587,29 @@ class SlideGeneratorAgent:
                         segment_n = len([u for u in image_urls if u and isinstance(u, str)])
                         seg_div = (segment_n + 1) if segment_n > 1 else 1
                         duration_ms = int((audio_duration * 1000) / seg_div) if audio_duration else None
+                        # 1c. Reencadre Advisor (teoría §3-§6, references/reencadre-fotos.md):
+                        #     criterio editorial fotoperiodístico JUSTO ANTES de generar el slide.
+                        #     Flag off o cualquier falla → advice=None → config idéntica a hoy.
+                        advice = None
+                        try:
+                            advice = advise_reencadre(raw_bytes, headline or "", img_w, img_h,
+                                                      existing_boxes=protected_boxes, env=dict(os.environ))
+                        except Exception as e_adv:
+                            self.logger.warning(f"Reencadre Advisor degradado (no rompe el slide): {e_adv}")
+                            advice = None
+                        if advice:
+                            protected_boxes = merge_advisor_boxes(
+                                protected_boxes, advice, img_w or 1280, img_h or 720)
+                            # focus_hint (regla de tercios) solo si no mandan los rostros (Regla 1)
+                            if advice.get("focus_hint") and not face_boxes:
+                                focal_x = round(max(2.0, min(advice["focus_hint"][0], 98.0)), 1)
+                                focal_y = round(max(2.0, min(advice["focus_hint"][1], 98.0)), 1)
+                                method = f"{method}+advisor_tercios"
                         pan_zoom_cfg = build_pan_zoom_config(
                             img_w or 1280, img_h or 720, protected_boxes,
                             is_banner=is_banner, focus_hint=(focal_x, focal_y),
                             duration_ms=duration_ms,
+                            advisor_advice=advice,
                         )
                         if pan_zoom_cfg.get("mode") in ("zoom_in", "banner_pulse"):
                             # el solver puede ajustar el foco para garantizar contención total
@@ -599,6 +620,7 @@ class SlideGeneratorAgent:
                             f"scale_end={pan_zoom_cfg['scale_end']} foco=({pan_zoom_cfg['focus_x']}%, "
                             f"{pan_zoom_cfg['focus_y']}%) cajas={len(protected_boxes)} "
                             f"max_safe={pan_zoom_cfg['max_safe_scale']}"
+                            + (f" advisor={advice.get('intent') if advice else 'off'}" if advice else "")
                         )
 
                         # 2. Mejorar brillo, contraste e intensidad en resolución Full HD
@@ -853,7 +875,7 @@ class SlideGeneratorAgent:
             if not audio_duration or audio_duration <= 0:
                 audio_duration = self.estimate_audio_duration(text)
 
-            images = self.process_images_for_slide(article_id, image_urls or [], audio_duration=audio_duration)
+            images = self.process_images_for_slide(article_id, image_urls or [], audio_duration=audio_duration, headline=title)
 
             # Config Ken Burns segura por foto: el orquestador la guarda en Supabase (pan_zoom_config)
             self.last_pan_zoom = [

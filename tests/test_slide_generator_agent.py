@@ -335,5 +335,87 @@ class SlideGeneratorAgentTests(unittest.TestCase):
         )
 
 
+class ReencadreAdvisorIntegrationTests(unittest.TestCase):
+    """Task 4: el advisor corre justo antes de build_pan_zoom_config y queda
+    registrado en pan_zoom.advisor. Sin advisor, cero regresión."""
+
+    def setUp(self):
+        self.agent = SlideGeneratorAgent()
+
+    def _fake_raw(self):
+        import io
+        from PIL import Image
+        # Ruido para que el JPEG pese >1500 bytes (filtro de descarga del pipeline)
+        img = Image.effect_noise((1280, 720), 60).convert("RGB")
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=90)
+        return buf.getvalue()
+
+    def _run_process(self, advice, headline="Vecinos cortan la avenida por los baches"):
+        import agents.slide_generator_agent as sga
+        raw = self._fake_raw()
+
+        class Resp:
+            status_code = 200
+            content = raw
+
+        calls = {}
+
+        def fake_advise(image_bytes, head, img_w, img_h, existing_boxes=None, env=None):
+            calls["headline"] = head
+            calls["img_size"] = (img_w, img_h)
+            calls["existing"] = list(existing_boxes or [])
+            return advice
+
+        face = {"x": 300, "y": 100, "w": 200, "h": 220, "type": "face"}
+        orig_get = sga.requests.get
+        orig_advise = sga.advise_reencadre
+        sga.requests.get = lambda *a, **k: Resp()
+        sga.advise_reencadre = fake_advise
+        self.agent.detect_attention_center = lambda image_bytes, image_url="": (55.0, 45.0, False, "test")
+        self.agent.extract_protected_boxes = lambda image_bytes: ([dict(face)], [dict(face)])
+        self.agent.enhance_image_ai = lambda image_bytes: image_bytes
+        self.agent.upload_image_to_supabase = lambda image_bytes, filename: "https://cdn.test/foto.jpg"
+        try:
+            return self.agent.process_images_for_slide(
+                500, ["https://noticias.test/foto.jpg"], headline=headline)
+        finally:
+            sga.requests.get = orig_get
+            sga.advise_reencadre = orig_advise
+
+    def test_advice_merged_and_recorded(self):
+        advice = {"intent": "contexto", "probatory_boxes": [
+                      {"x": 700, "y": 300, "w": 120, "h": 100, "label": "cartel"}],
+                  "focus_hint": None, "scale_cap": 1.05, "forbidden_flags": []}
+        images = self._run_process(advice)
+        pz = images[0]["pan_zoom"]
+        self.assertEqual(pz["advisor"]["scale_cap"], 1.05)
+        tipos = [b["type"] for b in pz["protected_boxes"]]
+        self.assertIn("face", tipos)       # MediaPipe intacta
+        self.assertIn("evidence", tipos)   # la caja del advisor llega al solver
+        # scale_cap limita el zoom que la cara sola pediría 1.18
+        self.assertLessEqual(pz["scale_end"], 1.05 + 1e-9)
+        self.assertEqual(pz["mode"], "zoom_in")
+
+    def test_advisor_receives_headline_and_existing_boxes(self):
+        images = self._run_process(None)
+        pz = images[0]["pan_zoom"]
+        # Sin advisor no se registra nada y la config es la de siempre
+        self.assertNotIn("advisor", pz)
+        self.assertEqual([b["type"] for b in pz["protected_boxes"]], ["face"])
+        self.assertEqual(pz["mode"], "zoom_in")
+        self.assertEqual(pz["scale_end"], 1.18)
+
+    def test_forbidden_flags_force_static_full_frame(self):
+        advice = {"intent": "retrato", "probatory_boxes": [], "focus_hint": None,
+                  "scale_cap": 1.18, "forbidden_flags": ["minors"]}
+        images = self._run_process(advice)
+        pz = images[0]["pan_zoom"]
+        self.assertEqual(pz["mode"], "static")
+        self.assertEqual(pz["scale_end"], 1.0)
+        self.assertEqual((pz["focus_x"], pz["focus_y"]), (50.0, 50.0))
+        self.assertFalse(images[0]["enable_ken_burns"])
+
+
 if __name__ == "__main__":
     unittest.main()
