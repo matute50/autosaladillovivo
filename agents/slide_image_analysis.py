@@ -7,8 +7,18 @@ Funciones puras para detección de rostros, banners, atención visual y cajas pr
 
 import os
 import logging
-import cv2
-import numpy as np
+
+try:
+    import cv2
+    HAS_CV2 = True
+except ImportError:
+    HAS_CV2 = False
+
+try:
+    import numpy as np
+    HAS_NUMPY = True
+except ImportError:
+    HAS_NUMPY = False
 
 try:
     import mediapipe as mp
@@ -23,7 +33,7 @@ except ImportError:
     HAS_PIL = False
 
 try:
-    from .ken_burns_safe import kb_pad_box
+    from .ken_burns_safe import pad_box as kb_pad_box
     KEN_BURNS_SAFE = True
 except (ImportError, AttributeError):
     KEN_BURNS_SAFE = False
