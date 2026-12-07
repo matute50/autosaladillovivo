@@ -171,3 +171,25 @@ def advise_reencadre(image_bytes: bytes, headline: str, img_w: int, img_h: int,
     if raw is None:
         return None
     return parse_advice(raw, img_w, img_h)
+
+
+def merge_advisor_boxes(existing: List[Dict], advice: Optional[Dict],
+                       img_w: int, img_h: int) -> List[Dict]:
+    """Merge seguro: evita solapamiento excesivo entre detectadas y evidence."""
+    if not advice or not advice.get("probatory_boxes"):
+        return existing
+    
+    merged = list(existing)
+    for box in advice["probatory_boxes"]:
+        # check overlap con existente
+        is_covered = False
+        for e in existing:
+            # IoU simple
+            inter_x = max(0, min(e.get("x",0)+e.get("w",0), box.get("x",0)+box.get("w",0)) - max(e.get("x",0), box.get("x",0)))
+            inter_y = max(0, min(e.get("y",0)+e.get("h",0), box.get("y",0)+box.get("h",0)) - max(e.get("y",0), box.get("y",0)))
+            if inter_x * inter_y > 0.5 * (box.get("w",0)*box.get("h",0)):
+                is_covered = True
+                break
+        if not is_covered:
+            merged.append({"type": "evidence", **box})
+    return merged

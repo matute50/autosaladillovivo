@@ -133,3 +133,39 @@ def test_call_vision_timeout_returns_none(monkeypatch):
 
     monkeypatch.setattr(ra, "_post_json", fake_post)
     assert ra.call_vision_gemini(b"img", "p", "k-test") is None
+
+
+# ── Task 3: merge de cajas probatorias ───────────────────────────────────────
+
+def test_merge_preserves_existing_and_adds_evidence():
+    from agents.reencadre_advisor_agent import merge_advisor_boxes
+    existing = [
+        {"type": "face", "x": 100, "y": 100, "w": 200, "h": 200, "label": "cara"},
+        {"type": "face", "x": 400, "y": 100, "w": 200, "h": 200, "label": "cara"},
+    ]
+    advice = {"probatory_boxes": [
+        {"x": 700, "y": 300, "w": 100, "h": 80, "label": "pancarta"}
+    ], "forbidden_flags": []}
+    merged = merge_advisor_boxes(existing, advice, 1000, 1000)
+    assert len(merged) == 3
+    assert all(b["type"] == "face" for b in merged if b.get("label") == "cara")
+    assert any(b.get("type") == "evidence" and b.get("label") == "pancarta" for b in merged)
+
+def test_merge_dedupes_overlapping_evidence():
+    from agents.reencadre_advisor_agent import merge_advisor_boxes
+    existing = [
+        {"type": "face", "x": 100, "y": 100, "w": 200, "h": 200, "label": "cara"},
+    ]
+    advice = {"probatory_boxes": [
+        {"x": 110, "y": 110, "w": 180, "h": 180, "label": "pancarta"}
+    ], "forbidden_flags": []}
+    merged = merge_advisor_boxes(existing, advice, 1000, 1000)
+    assert len(merged) == 1
+
+def test_merge_advice_none_noop():
+    from agents.reencadre_advisor_agent import merge_advisor_boxes
+    existing = [
+        {"type": "face", "x": 100, "y": 100, "w": 200, "h": 200, "label": "cara"},
+    ]
+    merged = merge_advisor_boxes(existing, None, 1000, 1000)
+    assert merged == existing

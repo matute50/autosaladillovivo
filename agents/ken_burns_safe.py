@@ -140,22 +140,32 @@ def compute_safe_ken_burns(image_w: int, image_h: int,
                            container_ratio: float = CONTAINER_RATIO,
                            desired_scale: float = 1.18,
                            focus_hint: Optional[Tuple[float, float]] = None,
-                           min_scale: float = MIN_SCALE_MEANINGFUL) -> Dict:
+                           min_scale: float = MIN_SCALE_MEANINGFUL,
+                           scale_cap: Optional[float] = None,
+                           forbidden_flags: Optional[List[str]] = None) -> Dict:
     """Safe-Zone Solver: reencuadre + escala máxima que NO recorta cajas protegidas."""
     g = cover_geometry(image_w, image_h, container_ratio)
+
+    if forbidden_flags:
+        # §4.2 / §4.3: riesgo semántico o menores -> estático full frame honesto
+        return _finalize(g, 0.5, 0.5, 1.0, 1.0, "static", protected_boxes, violations=[],
+                         reason=f"advisor_forbidden_{'_'.join(forbidden_flags)}")
+
+    actual_desired = min(desired_scale, scale_cap) if scale_cap else desired_scale
+
     hint_pct = focus_hint or (50.0, 50.0)
     hx, hy = _clamp(hint_pct[0] / 100.0, 0.0, 1.0), _clamp(hint_pct[1] / 100.0, 0.0, 1.0)
 
     if not protected_boxes:
-        fx, fy, s_end = hx, hy, min(desired_scale, SCALE_CEIL)
+        fx, fy, s_end = hx, hy, min(actual_desired, SCALE_CEIL)
         mode = "zoom_in" if s_end > 1.0 else "static"
         return _finalize(g, fx, fy, 1.0, s_end, mode, protected_boxes, violations=[])
 
     x_int = [(b["x"], b["x"] + b["w"]) for b in protected_boxes]
     y_int = [(b["y"], b["y"] + b["h"]) for b in protected_boxes]
 
-    fx, sx, feas_x = _solve_axis(g["w"], g["cw"], x_int, hx, desired_scale)
-    fy, sy, feas_y = _solve_axis(g["h"], g["ch"], y_int, hy, desired_scale)
+    fx, sx, feas_x = _solve_axis(g["w"], g["cw"], x_int, hx, actual_desired)
+    fy, sy, feas_y = _solve_axis(g["h"], g["ch"], y_int, hy, actual_desired)
 
     s_max = min(sx, sy)
     if not (feas_x and feas_y) or s_max < min_scale:
@@ -163,7 +173,7 @@ def compute_safe_ken_burns(image_w: int, image_h: int,
         violations = _violations_at(g, hx, hy, 1.0, protected_boxes)
         return _finalize(g, hx, hy, 1.0, 1.0, "static", protected_boxes, violations)
 
-    s_end = min(desired_scale, math.floor(s_max * 100.0) / 100.0)
+    s_end = min(actual_desired, math.floor(s_max * 100.0) / 100.0)
     if s_end <= 1.0:
         return _finalize(g, fx, fy, 1.0, 1.0, "static", protected_boxes,
                          _violations_at(g, fx, fy, 1.0, protected_boxes))
@@ -183,7 +193,7 @@ def protected_boxes_enum(boxes):
     return boxes
 
 
-def _finalize(g, fx, fy, s_start, s_end, mode, boxes, violations) -> Dict:
+def _finalize(g, fx, fy, s_start, s_end, mode, boxes, violations, reason: Optional[str] = None) -> Dict:
     L, T, R, B = visible_window(g, fx, fy, max(s_end, 1.0))
     crop = {
         "left": round(max(0.0, L), 1),
@@ -191,7 +201,7 @@ def _finalize(g, fx, fy, s_start, s_end, mode, boxes, violations) -> Dict:
         "width": round(R - L, 1),
         "height": round(B - T, 1),
     }
-    return {
+    res = {
         "mode": mode,
         "scale_start": round(float(s_start), 3),
         "scale_end": round(float(s_end), 3),
@@ -204,6 +214,9 @@ def _finalize(g, fx, fy, s_start, s_end, mode, boxes, violations) -> Dict:
         "violations": violations,
         "protected_boxes": boxes,
     }
+    if reason:
+        res["reason"] = reason
+    return res
 
 
 def focus_from_boxes(boxes: List[Dict], image_w: float, image_h: float) -> Tuple[float, float]:
@@ -235,9 +248,13 @@ def build_pan_zoom_config(image_w: int, image_h: int,
                           is_banner: bool = False,
                           focus_hint: Optional[Tuple[float, float]] = None,
                           desired_scale: Optional[float] = None,
-                          duration_ms: Optional[int] = None) -> Dict:
+                          duration_ms: Optional[int] = None,
+                          advisor_advice: Optional[Dict] = None) -> Dict:
     """Ensamble final del bloque pan_zoom_config por foto (Regla 4 incluida)."""
     boxes = protected_boxes or []
+    advice = advisor_advice or {}
+    scale_cap = advice.get("scale_cap")
+    forbidden = advice.get("forbidden_flags")
 
     # Regla 4 — baja resolución: estática, sin detectar ni animar
     if image_w < MIN_ANIM_W or image_h < MIN_ANIM_H:
@@ -251,6 +268,7 @@ def build_pan_zoom_config(image_w: int, image_h: int,
             "protected_boxes": [],
             "reason": "baja_resolucion_estatica",
         }
+        if advice: cfg["advisor"] = advice
         if duration_ms is not None:
             cfg["duration_ms"] = duration_ms
         return cfg
@@ -264,6 +282,7 @@ def build_pan_zoom_config(image_w: int, image_h: int,
                 image_w, image_h, boxes,
                 container_ratio=(image_w / image_h) if image_h else CONTAINER_RATIO,
                 desired_scale=1.06, focus_hint=focus_hint,
+                scale_cap=scale_cap, forbidden_flags=forbidden
             )
         s_end = min(1.06, safe_res["max_safe_scale"]) if safe_res else 1.06
         s_start = min(1.03, s_end)
@@ -280,6 +299,7 @@ def build_pan_zoom_config(image_w: int, image_h: int,
                            if (safe_res and safe_res.get("mode") == "static")
                            else "banner_texto_al_borde_estatico"),
             }
+            if advice: cfg["advisor"] = advice
             if duration_ms is not None:
                 cfg["duration_ms"] = duration_ms
             return cfg
@@ -295,6 +315,7 @@ def build_pan_zoom_config(image_w: int, image_h: int,
             "protected_boxes": boxes,
             "reason": "banner_directo_contain_pulso",
         }
+        if advice: cfg["advisor"] = advice
         if duration_ms is not None:
             cfg["duration_ms"] = duration_ms
         return cfg
@@ -304,7 +325,9 @@ def build_pan_zoom_config(image_w: int, image_h: int,
         desired_scale = 1.18 if has_faces else 1.10
     hint = focus_hint or focus_from_boxes(boxes, image_w, image_h)
     cfg = compute_safe_ken_burns(image_w, image_h, boxes,
-                                 desired_scale=desired_scale, focus_hint=hint)
+                                 desired_scale=desired_scale, focus_hint=hint,
+                                 scale_cap=scale_cap, forbidden_flags=forbidden)
+    if advice: cfg["advisor"] = advice
     cfg["reason"] = _reason(boxes, cfg)
     if duration_ms is not None:
         cfg["duration_ms"] = duration_ms

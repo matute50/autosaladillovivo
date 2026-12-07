@@ -186,3 +186,23 @@ class TestBuildPanZoomConfig:
                                     [{"x": 300, "y": 100, "w": 200, "h": 220, "type": "face"}],
                                     is_banner=False)
         assert cfg["mode"] == "zoom_in"
+
+
+class TestAdvisorIntegrationRegressions:
+    def test_advisor_scale_cap_respected(self):
+        # Escenario: la cara pediría 1.18, pero el advisor limita a 1.05
+        boxes = [{"x": 300, "y": 100, "w": 200, "h": 220, "type": "face"}]
+        # Simulamos que la configuración viene del merge/advisor
+        cfg = compute_safe_ken_burns(1280, 720, boxes, desired_scale=1.18,
+                                     scale_cap=1.05)
+        assert cfg["scale_end"] == pytest.approx(1.05)
+
+    def test_forbidden_flags_force_static_full_frame(self):
+        # Regla: bandera semantic_risk o minors → estático full frame
+        boxes = [{"x": 300, "y": 100, "w": 200, "h": 220, "type": "face"}]
+        cfg = compute_safe_ken_burns(1280, 720, boxes, forbidden_flags=["semantic_risk"])
+        assert cfg["mode"] == "static"
+        assert cfg["scale_end"] == 1.0
+        # Debe ser 50,50 para full frame
+        assert cfg["focus_x"] == 50.0
+        assert cfg["focus_y"] == 50.0
