@@ -422,6 +422,23 @@ class FarmaciaTurnoAgent:
 
         return {"nombre": partes[0], "direccion": direccion, "telefono": telefono}
 
+    @staticmethod
+    def es_nota_de_turno(title: Optional[str]) -> bool:
+        """True si el título es la nota diaria de farmacia de turno de las fuentes locales.
+
+        Firma en la práctica: el carácter ☎ del título original de InfoSaladillo
+        ('Farmacia Orianda – Av Belgrano N° 3498 – ☎ 02344 430381') o la frase
+        'farmacia de turno' al inicio. La capa FarmaciaOverlay del reproductor ya
+        cubre este dato: estos artículos no deben generar slide.
+        """
+        limpio = unicodedata.normalize("NFKC", (title or "")).strip()
+        if not limpio:
+            return False
+        if "☎" in limpio or "✆" in limpio or "📞" in limpio:
+            return True
+        minimizado = re.sub(r"[^a-z0-9]+", " ", limpio.lower()).strip()
+        return minimizado.startswith("farmacia de turno")
+
 
 if __name__ == "__main__":
     argv = sys.argv[1:]

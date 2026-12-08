@@ -26,6 +26,8 @@ import asyncio
 import math
 from datetime import datetime
 from pathlib import Path
+
+from .farmacia_turno_agent import FarmaciaTurnoAgent
 from typing import Dict, Optional, List, Union
 import urllib.parse
 
@@ -847,6 +849,14 @@ class SlideGeneratorAgent:
         5. Subida al bucket 'slides' de Supabase Storage
         6. Retorna la URL pública del slide
         """
+        # Nota de farmacia de turno: la capa FarmaciaOverlay del reproductor ya
+        # muestra ese dato. NUNCA generar slide para estos artículos.
+        if FarmaciaTurnoAgent.es_nota_de_turno(title):
+            getattr(self, "logger", logging.getLogger(__name__)).info(
+                f"Omitiendo slide para artículo {article_id} por ser nota de "
+                f"farmacia de turno: \"{(title or '')[:40]}...\""
+            )
+            return None
         # Validación temprana de inputs
         if not article_id:
             self.logger.error("process_article_slide: article_id vacío")
