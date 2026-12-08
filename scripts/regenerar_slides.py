@@ -47,7 +47,7 @@ def fetch_articles(storage: StorageAgent, limit: int) -> list:
         params={
             "select": "id,title,text,audio_url,images_urls,image_url,url_slide,"
                        "animation_duration,is_published,created_at,featureStatus,"
-                       "tono,body_voice_tuning",
+                       "body_voice_tuning",
             "is_published": "eq.true",
             "order": "created_at.desc",
             "limit": str(limit),

@@ -27,7 +27,10 @@ y `synthesize_parts` del rotador —construida para esto— no tenía ningún ca
    `[{"text","style"}]` como string JSON en la columna existente `body_voice_tuning`.
    Funciona igual si la columna es `jsonb` o `text`.
 7. **Regeneradores** (`scripts/regenerate_recent_audio.py`, `scripts/regenerar_slides.py`):
-   consumen `resolve_article_parts(row)`; sus SELECT traen `tono,body_voice_tuning`.
+   consumen `resolve_article_parts(row)`; su SELECT trae `body_voice_tuning`.
+   **La columna `tono` NO existe en Supabase** (verificado 2026-12-08 con GET: 42703):
+   `row.get('tono')` devuelve `None` y `style_for_section` lo tolera; los estilos por tramo
+   provienen del JSON persistido. Un SELECT con `tono` devolvería 400 y vaciaría el script.
 8. **Prompt**: regla dura "CIERRE OBLIGATORIO POR TRAMO" en `REDACTOR_JSON_RULES` +
    ejemplos JSON con tramos cerrados.
 

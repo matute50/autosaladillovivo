@@ -9,9 +9,13 @@ del Executor; cada hallazgo se verificó contra la fuente primaria (firma real d
 ## Hallazgos y resolución
 
 1. **IMPORTANTE → corregido en el pase**: los SELECT de los regeneradores no pedían
-   `tono` ni `body_voice_tuning`, así que `resolve_article_parts(row)` devolvía `None`
-   siempre → wiring muerto en regeneración. Fix: columnas agregadas en
+   `body_voice_tuning`, así que `resolve_article_parts(row)` devolvía `None` siempre →
+   wiring muerto en regeneración. Fix: columna agregada en
    `scripts/regenerar_slides.py:48` y `scripts/regenerate_recent_audio.py:47`.
+   (El fix original pedía también `tono`, que provocaba 400 `42703 column articles.tono
+   does not exist`; verificado contra la API y retirado del SELECT. Roundtrip real de
+   `body_voice_tuning` comprobado contra Supabase: JSON string escrito, releído idéntico,
+   parseado por `resolve_article_parts`, limpiado a `[]`.)
 2. **IMPORTANTE → corregido en el pase**: `repair_parts` preservaba tags whitelisted con
    `_TAG_RE` pero la línea siguiente borraba `<` y `>` sin condición → si el modelo viola
    el contrato e inyecta `<short pause>`, viajaba leído literal ("short pause") por el

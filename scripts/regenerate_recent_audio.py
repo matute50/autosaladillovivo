@@ -45,7 +45,7 @@ def main():
         storage.base_rest_url,
         params={
             "select": "id,title,text,meta_description,image_url,images_urls,audio_url,url_slide,created_at,"
-                      "tono,body_voice_tuning",
+                      "body_voice_tuning",
             "is_published": "eq.true",
             "created_at": f"gte.{cutoff}",
             "order": "created_at.desc",
