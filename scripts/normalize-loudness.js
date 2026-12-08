@@ -90,6 +90,7 @@ async function getLoudness(url) {
             try {
                 execSync(
                     `${YTDLP_PATH} -f bestaudio --no-playlist --socket-timeout 20 --quiet --no-progress ` +
+                    `--remote-components ejs:github ` +
                     `-o ${JSON.stringify(tmp)} ${JSON.stringify(url)}`,
                     { timeout: 180000 }
                 );
