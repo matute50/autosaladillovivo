@@ -4,9 +4,12 @@ Cubre la tabla de desgloses exigida por la escaleta de Saladillo Vivo y el
 gate previo a la API (no llega texto con siglas, números o símbolos crudos).
 """
 import os
+import re
 import sys
 
 import pytest
+
+import utils.tts_normalizer as norm
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
@@ -230,3 +233,69 @@ def test_normalize_parts_no_rompe_estilo():
     out = normalize_parts(PARTES_OK)
     assert out[0]["speech_metadata"]["style"] == "urgent breaking news, alert, rapid pacing"
     assert audit_text(out[0]["text"]) == []
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Cierre oracional por tramo: sin punto en la costura de tramos, la locución
+# sale run-on y Gemini pierde el descenso tonal (defecto visto en producción:
+# "…de camiones La norma actual…", "…reclamos barriales Desde La Libertad…").
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestEnsureClosingPunctuation:
+    def test_agrega_punto_que_falta(self):
+        assert norm.ensure_closing_punctuation("El intendente recorrió la obra") \
+            == "El intendente recorrió la obra."
+
+    def test_no_duplica_signos_existentes(self):
+        for cerrado in ("Ya está hecha.", "¡Felicitaciones!", "¿Sirve?", "Hasta el martes..."):
+            assert norm.ensure_closing_punctuation(cerrado) == cerrado
+
+    def testcoma_final_se_convierte_en_punto(self):
+        assert norm.ensure_closing_punctuation("en la plaza principal,") \
+            == "en la plaza principal."
+
+    def test_punto_antes_de_etiqueta_final(self):
+        out = norm.ensure_closing_punctuation("el corte será a la mañana <long pause>")
+        assert out == "el corte será a la mañana.<long pause>"
+
+    def test_etiqueta_con_oracion_cerrada_no_se_toca(self):
+        out = norm.ensure_closing_punctuation("nunca funcionó.<short pause>")
+        assert out == "nunca funcionó.<short pause>"
+
+    def test_vacio_se_mantiene(self):
+        assert norm.ensure_closing_punctuation("") == ""
+
+    def test_validate_parts_cierra_cada_tramo(self):
+        partes, avisos = norm.validate_parts(
+            [{"text": "El intendente recorrió la obra",
+              "speech_metadata": {"style": "informative, clear, warm"}},
+             {"text": "La norma regirá desde el lunes",
+              "speech_metadata": {"style": "informative, clear"}}],
+            strict=False,
+        )
+        assert len(partes) == 2
+        for p in partes:
+            assert p["text"].endswith((".", "!", "?", "…")), p["text"]
+        # con cada tramo cerrado, el join del redactor no puede producir costura run-on
+        unido = " ".join(p["text"] for p in partes)
+        assert "obra. La norma" in unido
+
+    def test_build_parts_from_text_cierra_tramos(self):
+        # oraciones internas cerradas (formato que el fallback recibe de verdad)
+        # y última SIN punto final: el helper debe cerrar el tramo final
+        texto = ("El Concejo aprobó un pedido para regular el estacionamiento de camiones. "
+                 "La norma actual deja fuera al barrio y los vecinos reclaman desde hace meses "
+                 "por la circulación y la visibilidad")
+        partes = norm.build_parts_from_text(texto)
+        assert partes
+        for p in partes:
+            assert p["text"].endswith((".", "!", "?", "…")), p["text"]
+
+    def test_repair_parts_cierra_aunque_caiga_tag_final(self):
+        # repair borra tags vetadas; si estaban pegadas al final, el tramo
+        # quedaría abierto de nuevo: el cierre defensivo lo garantiza
+        partes, avisos = norm.repair_parts(
+            [{"text": "El municipio informó sobre la nueva regulación de peso y dimensión",
+              "speech_metadata": {"style": "informative, clear"}}])
+        assert partes
+        assert partes[0]["text"].endswith((".", "!", "?", "…")), partes[0]["text"]

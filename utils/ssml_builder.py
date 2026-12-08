@@ -7,6 +7,7 @@ import random
 from typing import List
 
 from constants.tts_tags import RIOP_LATENT_TAG
+from utils.tts_normalizer import ensure_closing_punctuation
 
 INSTITUTIONAL_CLOSINGS = [
     "En Saladillo Vivo. Dale play a la noticia.",
@@ -173,4 +174,8 @@ def build_gemini_prompt(text: str) -> str:
     processed = re.sub(r"\s+", " ", processed).strip()
     if not processed:
         return ""
+    # cierre oracional en el alambre: si el caller no normalizó por tramos,
+    # al menos el texto locutado cierra con descenso tonal garantizado
+    from utils.tts_normalizer import ensure_closing_punctuation
+    processed = ensure_closing_punctuation(processed)
     return f"{RIOP_LATENT_TAG} {processed}"

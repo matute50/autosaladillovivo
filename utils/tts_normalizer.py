@@ -491,6 +491,34 @@ def normalize_vocal_tags(text: str, max_tags: int = MAX_VOCAL_TAGS_PER_NEWS) -> 
     return out.strip()
 
 
+_TRAILING_TAGS_RE = re.compile(r"(?:(?:\[[^\]\n]{1,20}\]|<[^>\n]{1,40}>)\s*)+$")
+
+
+def ensure_closing_punctuation(text: str) -> str:
+    """Cierra cada tramo con signo oracional (. ! ? …), insertándolo antes de
+    cualquier etiqueta vocal final.
+
+    Por qué: el redactor suele dejar el final de cada narracion_part sin punto
+    y el join de tramos produce costuras run-on ("…de camiones La norma
+    actual…"). Gemini 3.8 infiere cadencia y descenso tonal de la puntuación:
+    sin punto final no hay cierre de entonación ni respiración entre tramos.
+    """
+    s = text.rstrip()
+    if not s:
+        return s
+    tail = ""
+    m = _TRAILING_TAGS_RE.search(s)
+    if m:
+        tail = s[m.start():].strip()
+        s = s[:m.start()].rstrip()
+    if not s:
+        return text.strip()
+    if not s.endswith((".", "!", "?", "…")):
+        cerrado = re.sub(r"[,;:]+$", ".", s)
+        s = cerrado if cerrado != s else s + "."
+    return f"{s}{tail}"
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Auditoría y validación de esquema
 # ─────────────────────────────────────────────────────────────────────────────
@@ -604,7 +632,7 @@ def validate_parts(parts: List[Dict], *, strict: bool = True,
         if style_problemas:
             style = style_for_section(section, tono, index=i)
 
-        norm = normalize_text(text)
+        norm = ensure_closing_punctuation(normalize_text(text))
         tag_count = len(_TAG_RE.findall(norm))
         total_tags += tag_count
         text_problemas = audit_text(norm)
@@ -663,7 +691,9 @@ def repair_parts(parts: List[Dict], *, section: str = "", tono: str = "") -> Tup
         style_problemas = audit_style(style)
         if style_problemas:
             style = style_for_section(section, tono, index=len(out))
-        out.append({"text": text, "speech_metadata": {"style": style}})
+        # el sub de tags pudo dejar el tramo sin cierre si la etiqueta vetada
+        # estaba pegada al final: garantizar punto antes de sintetizar
+        out.append({"text": ensure_closing_punctuation(text), "speech_metadata": {"style": style}})
 
     return out, avisos
 
@@ -680,7 +710,7 @@ def normalize_parts(parts: List[Dict]) -> List[Dict]:
         meta = part.get("speech_metadata") or {}
         style = str(meta.get("style", "")).strip() if isinstance(meta, dict) else ""
         out.append({
-            "text": normalize_text(text),
+            "text": ensure_closing_punctuation(normalize_text(text)),
             "speech_metadata": {"style": style or STYLE_BOLETIN},
         })
     return out
@@ -701,7 +731,7 @@ def build_parts_from_text(text: str, section: str = "", tono: str = "") -> List[
     oraciones = [o.strip() for o in re.split(r"(?<=[.!?])\s+", limpio) if o.strip()]
     if len(oraciones) <= 1:
         return [{
-            "text": limpio,
+            "text": ensure_closing_punctuation(limpio),
             "speech_metadata": {"style": style_for_section(section, tono, 0)},
         }]
 
@@ -737,7 +767,7 @@ def build_parts_from_text(text: str, section: str = "", tono: str = "") -> List[
 
     return [
         {
-            "text": " ".join(bloque).strip(),
+            "text": ensure_closing_punctuation(" ".join(bloque).strip()),
             "speech_metadata": {"style": style_for_section(section, tono, i)},
         }
         for i, bloque in enumerate(merged)
