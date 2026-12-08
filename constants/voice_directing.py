@@ -137,7 +137,7 @@ STYLE_FORBIDDEN_WORDS = (
 # Solo <short pause> y <long pause> tienen efecto medido en el modelo 3.8.
 ALLOWED_VOCAL_TAGS = (
     "short pause", "long pause",
-    "breath", "gasp", "sigh", "sighs", "whispers", "laughter", "laugh", "giggle", "snicker", 
+    "breath", "gasp", "sigh", "sighs", "whispers", "laughter", "laugh", "giggle", "snicker",
     "chuckle", "cough", "throat-clearing", "argh", "groan", "yawn", "tsk",
     "heavy breath", "pant", "exhales",
 )
