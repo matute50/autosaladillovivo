@@ -15,3 +15,11 @@ def test_vocal_tags_translation():
     normalized = normalize_vocal_tags(text)
     assert "<sighs>" in normalized
     assert "<chuckles>" in normalized or "<laughter>" in normalized
+
+def test_traducciones_retrocompatibles_y_sin_acentos():
+    # "asombro" seguía mapeando a gasp (no perderlo) y las claves con ñ
+    # deben existir también sin tilde/diestica porque normalize_vocal_tags
+    # aplica _strip_accents() antes de buscar en VOCAL_TAG_TRANSLATIONS.
+    assert normalize_vocal_tags("<asombro> qué susto") == "<gasp> qué susto"
+    assert "<argh>" in normalize_vocal_tags("<gruñido> dale")
+    assert "<argh>" in normalize_vocal_tags("<grunido> dale")
