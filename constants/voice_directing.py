@@ -137,7 +137,9 @@ STYLE_FORBIDDEN_WORDS = (
 # Solo <short pause> y <long pause> tienen efecto medido en el modelo 3.8.
 ALLOWED_VOCAL_TAGS = (
     "short pause", "long pause",
-    "breath", "gasp", "sigh", "chuckle", "laugh", "throat-clearing", "yawn", "tsk", "exhales",
+    "breath", "gasp", "sighs", "whispers", "laughter", "giggle", "snicker", 
+    "chuckle", "cough", "throat-clearing", "argh", "groan", "yawn", 
+    "heavy breath", "pant", "exhales",
 )
 MAX_VOCAL_TAGS_PER_NEWS = 2
 
@@ -155,9 +157,18 @@ VOCAL_TAG_TRANSLATIONS = {
     "respiración": "breath",
     "respiracion": "breath",
     "respira": "breath",
-    "suspiro": "sigh",
-    "risa": "chuckle",
-    "asombro": "gasp",
+    "suspiro": "sighs",
+    "suspiros": "sighs",
+    "susurro": "whispers",
+    "susurros": "whispers",
+    "risa": "laughter",
+    "risita": "giggle",
+    "carcajada": "laughter",
+    "carraspeo": "throat-clearing",
+    "tos": "cough",
+    "bostezo": "yawn",
+    "queja": "groan",
+    "gruñido": "argh",
     "jadeo": "exhales",
 }
 
