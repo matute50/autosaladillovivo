@@ -174,6 +174,31 @@ VOCAL_TAG_TRANSLATIONS = {
     "jadeo": "exhales",
 }
 
+# ============================================================
+# NIVEL 3b — Notación IPA para topónimos locales (Gemini 3.8)
+# ============================================================
+# Gemini 3.8 admite /IPA/ dentro del texto para fijar la pronunciación
+# exacta (ej.: Saladillo → /saɾaˈðiʝo/). La fonética rioplatense NUNCA
+# debe tocar estos bloques: aspirar la 's' dentro de /bos'kes/ corrompe
+# la notación (bohs'kehs). Se protegen con placeholder igual que las
+# etiquetas vocales.
+IPA_BLOCK_RE = re.compile(r"/[^/\s][^/\n]{0,28}/")
+
+# Caracteres que delatan una transcripción fonética genuina.
+IPA_MARK_CHARS = (
+    "ˈˌːˑæɶɐʌəɛɘɜɤɨʉɯɪʊøœɔɑɒɕʂʐʃʒçʝxɣχħʕθðʔɸβɱɲŋʎɾɽɳʈɖɬɮ"
+)
+
+
+def looks_like_ipa(block: str) -> bool:
+    """Decide si un bloque /.../ es IPA y no una fracción o fecha (falsos positivos)."""
+    body = block.strip("/")
+    if any(ch in IPA_MARK_CHARS for ch in body):
+        return True
+    if "'" in body and any(ch.isalpha() and ord(ch) < 128 for ch in body):
+        return True  # notación fonémica con acento: /bos'kes/
+    return any(ord(ch) > 127 and ch.isalpha() for ch in body)
+
 # Límites del libretto multipart (noticia de menos de 45 s ≈ 90-115 palabras)
 MIN_PARTS_PER_NEWS = 1
 MAX_PARTS_PER_NEWS = 3

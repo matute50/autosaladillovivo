@@ -134,7 +134,9 @@ def build_gemini_prompt(text: str) -> str:
       5. limpiar cualquier <...> residual (SSML ya deformado por phonetics previas,
          <hspeak>, <emphasihs>, etc.)
     """
-    from constants.voice_directing import ALLOWED_VOCAL_TAGS, NON_TAG_XML_RE  # noqa: local import
+    from constants.voice_directing import (  # noqa: local import
+        ALLOWED_VOCAL_TAGS, NON_TAG_XML_RE, IPA_BLOCK_RE, looks_like_ipa,
+    )
     processed = text or ""
     # 1. borrar markup SSML / Edge conocido ANTES de la fonética
     processed = NON_TAG_XML_RE.sub(" ", processed)
@@ -149,6 +151,15 @@ def build_gemini_prompt(text: str) -> str:
         flags=re.IGNORECASE,
     )
     processed = _vocal_re.sub(_protect, processed)
+    # 2b. proteger bloques /IPA/ de topónimos: la fonética aspiraría la 's'
+    # interna (/bos'kes/ → /bohs'kehs/) y corrompería la notación
+    def _protect_ipa(m: re.Match) -> str:
+        if not looks_like_ipa(m.group(0)):
+            return m.group(0)  # fracción, fecha u otro slash: intacto
+        key = f"__IPA{len(placeholders)}__"
+        placeholders[key] = m.group(0)
+        return key
+    processed = IPA_BLOCK_RE.sub(_protect_ipa, processed)
     # 3. aplicar fonética rioplatense sobre el texto sin tags angulares protegidos
     processed = apply_rioplatense_phonetics(processed)
     # 4. restaurar tags whitelisted en su forma original
