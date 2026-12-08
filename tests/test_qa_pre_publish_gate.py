@@ -257,5 +257,62 @@ class TestQAPrePublicationGate(unittest.TestCase):
             self.assertEqual(res.severity, 'ok', f"Caso {extra}: {[i for i in res.issues]}")
 
 
+class TestImageUrlResolutionGate(unittest.TestCase):
+    """Item 4 — gate de dimensionalidad de URL: mínimo 640 px (lado mayor)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from agents.qa_agent import QAAuditor, QAConfig
+        cls.config = Mock(spec=QAConfig)
+        cls.config.supabase_url = "https://mock.supabase.co"
+        cls.config.supabase_key = "mock-key"
+        cls.auditor = QAAuditor(cls.config)
+
+    def test_rejects_small_dimension_query_variant(self):
+        """?w=500 es thumbnail aunque responda 200 y pese bien en HEAD."""
+        from agents.qa_agent import QAAuditor
+        self.assertFalse(QAAuditor.is_valid_image_url(
+            'https://example.com.ar/wp-content/uploads/foto.jpg?w=500'))
+
+    def test_accepts_large_dimension_query_variant(self):
+        from agents.qa_agent import QAAuditor
+        self.assertTrue(QAAuditor.is_valid_image_url(
+            'https://example.com.ar/wp-content/uploads/foto.jpg?w=1024'))
+
+    def test_accepts_large_four_digit_suffix_not_thumbnail(self):
+        """-900x600 no es thumbnail: el gate es por dimensión, no por forma."""
+        from agents.qa_agent import QAAuditor
+        self.assertTrue(QAAuditor.is_valid_image_url(
+            'https://example.com.ar/wp-content/uploads/foto-900x600.jpg'))
+
+    def test_rejects_small_suffix_variant(self):
+        """-512x384 sigue rechazado (lado mayor < 640)."""
+        from agents.qa_agent import QAAuditor
+        self.assertFalse(QAAuditor.is_valid_image_url(
+            'https://example.com.ar/wp-content/uploads/foto-512x384.jpg'))
+
+    def test_pre_publication_blocks_small_dimension_image_url(self):
+        """Aunque el HEAD diga 200/250KB, la dimensionalidad chica es error."""
+        from agents.qa_agent import QAAuditor
+        article = {
+            'id': 1,
+            'title': 'Prueba',
+            'titulo_gancho_imagen': 'Obras en el centro de Saladillo hoy',
+            'image_url': 'https://example.com.ar/wp-content/uploads/foto.jpg?w=500',
+            'audio_url': 'https://example.com/audio.mp3',
+        }
+
+        def mock_detail(url, timeout=5):
+            return (200, 250 * 1024) if url else (-1, 0)
+
+        with patch.object(QAAuditor, '_check_http_detail', side_effect=mock_detail):
+            res = self.auditor.audit_pre_publication(article)
+
+        self.assertEqual(res.severity, 'error',
+                         f"Expected error, got {res.severity}: {[i for i in res.issues]}")
+        self.assertTrue(any(i['field'] == 'image_url' and i['severity'] == 'error'
+                            for i in res.issues))
+
+
 if __name__ == '__main__':
     unittest.main()

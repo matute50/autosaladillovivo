@@ -25,7 +25,68 @@ logger = logging.getLogger("SaladilloVivoQA")
 
 
 # ── Expresiones regulares para filtrado de imágenes ─────────────────────
-_THUMBNAIL_RE = re.compile(r'-\d{2,3}x\d{2,3}\.(?:webp|jpg|jpeg|png)$', re.I)
+# (Item 4: _THUMBNAIL_RE fue reemplazado por el gate dimensional
+#  _parse_url_dimensions + _MIN_IMAGE_DIM_PX; el gate lee dimensiones, no forma)
+
+# Item 4: gate de resolución mínima por dimensionalidad de URL (lado mayor).
+_MIN_IMAGE_DIM_PX = 640
+
+
+def _parse_url_dimensions(url: str):
+    """Extrae (w, h) de marcas dimensionales de la URL. None si no las tiene.
+
+    Cubre sufijos WP (-800x600.jpg), query (?w=800 / ?width=800) y
+    Jetpack (?resize=800,600). No mide píxeles reales: lee la URL.
+    """
+    s = url.lower()
+    m = re.search(r'(\d{1,4})x(\d{1,4})\.(?:webp|jpg|jpeg|png|gif|avif)', s)
+    if m:
+        return (int(m.group(1)), int(m.group(2)))
+    m = re.search(r'[?&](?:w|width)=(\d{1,4})(?:$|&)', s)
+    if m:
+        return (int(m.group(1)), 0)
+    m = re.search(r'[?&]resize=(\d{1,4})[x,](\d{1,4})', s)
+    if m:
+        return (int(m.group(1)), int(m.group(2)))
+    return None
+
+
+def _strip_dimension_suffix(url: str) -> str:
+    """Quita el sufijo de tamaño WP (-80x80.webp → .webp) conservando query."""
+    return re.sub(
+        r"-\d+x\d+(\.(?:webp|jpg|jpeg|png|gif|avif))(\?[^\s]*)?$",
+        r"\1\2",
+        url,
+        flags=re.IGNORECASE,
+    )
+
+
+def suggest_image_repair_candidates(article: Dict) -> List[str]:
+    """Item 4 — candidatos de reparación para QA-Paso2 (helper puro, sin red).
+
+    Orden: variante desufijada de la image_url actual primero (el truco que
+    resuelve el caso 1376: el original sin sufijo existe en el portal), luego
+    la galería canonicalizada. La clave real del scraper es images_urls;
+    'images' se acepta por compatibilidad. Se descarta cualquier URL que no
+    pase _is_valid_image_url ya desufijada.
+    """
+    out: List[str] = []
+    seen = set()
+
+    def add(raw: str):
+        if not raw or not isinstance(raw, str):
+            return
+        cand = _strip_dimension_suffix(raw.strip())
+        if cand and cand not in seen and _is_valid_image_url(cand):
+            seen.add(cand)
+            out.append(cand)
+
+    add(article.get('image_url') or '')
+    gallery = article.get('images_urls') or article.get('images') or []
+    if isinstance(gallery, list):
+        for g in gallery:
+            add(g)
+    return out
 _LOGO_RE = re.compile(
     r'\b(?:logo|header|banner|favicon|badge|widget|watermark|icon)\.(?:png|jpg|jpeg|svg|gif)$',
     re.I
@@ -42,7 +103,9 @@ def _is_valid_image_url(url: str) -> bool:
         return False
     if _LOGO_RE.search(s):
         return False
-    if _THUMBNAIL_RE.search(s):
+    # Item 4: el gate es dimensional (lado mayor ≥640), no solo forma de URL.
+    dims = _parse_url_dimensions(s)
+    if dims and max(dims) < _MIN_IMAGE_DIM_PX:
         return False
     if '80x80' in s or '392x250' in s or '150x150' in s or '200x200' in s:
         return False
@@ -662,19 +725,26 @@ class QAAuditor:
         # 2. Imagen accesible y de tamaño suficiente
         img_url = article.get('image_url', '')
         if img_url:
-            status, size = self._check_http_detail(img_url)
-            if status == 404:
+            dims = _parse_url_dimensions(img_url)
+            if dims and max(dims) < _MIN_IMAGE_DIM_PX:
+                # Item 4: thumbnail por dimensionalidad — error duro, ni hace HEAD
                 res.add_issue('image_url', 'error',
-                              f'Imagen 404: {img_url[:80]}')
-            elif status == -1:
-                res.add_issue('image_url', 'warning',
-                              f'No se pudo verificar imagen (timeout o sin requests)')
-            elif status != 200:
-                res.add_issue('image_url', 'warning',
-                              f'Imagen respondió {status} (esperado 200)')
-            elif size > 0 and size < self._IMG_MIN_SIZE_BYTES:
-                res.add_issue('image_url', 'warning',
-                              f'Imagen muy chica ({size//1024}KB) — probable thumbnail o corrupta')
+                              f'Imagen {dims[0]}x{dims[1]} bajo resolución mínima '
+                              f'({_MIN_IMAGE_DIM_PX}px): {img_url[:80]}')
+            else:
+                status, size = self._check_http_detail(img_url)
+                if status == 404:
+                    res.add_issue('image_url', 'error',
+                                  f'Imagen 404: {img_url[:80]}')
+                elif status == -1:
+                    res.add_issue('image_url', 'warning',
+                                  f'No se pudo verificar imagen (timeout o sin requests)')
+                elif status != 200:
+                    res.add_issue('image_url', 'warning',
+                                  f'Imagen respondió {status} (esperado 200)')
+                elif size > 0 and size < self._IMG_MIN_SIZE_BYTES:
+                    res.add_issue('image_url', 'warning',
+                                  f'Imagen muy chica ({size//1024}KB) — probable thumbnail o corrupta')
         else:
             # Sin imagen: es un error solo si no hay og_image_url
             if not article.get('og_image_url'):

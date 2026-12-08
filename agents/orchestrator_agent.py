@@ -41,7 +41,7 @@ from .ai_rewriter_agent import AiRewriterAgent
 from .audio_generator_agent import AudioGeneratorAgent
 from .slide_generator_agent import SlideGeneratorAgent
 from .publisher_agent import PublisherAgent
-from .qa_agent import QAAuditor, QAConfig
+from .qa_agent import QAAuditor, QAConfig, suggest_image_repair_candidates
 from .farmacia_turno_agent import FarmaciaTurnoAgent
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -311,14 +311,15 @@ class OrchestratorAgent:
                 qa_pass = sum(1 for r in qa_results if r.is_ok())
                 qa_errors = sum(1 for r in qa_results if r.severity == 'error')
                 logger.info(f"  [QA-Paso2] Aprobados: {qa_pass}/{len(articles_to_process)}，errores: {qa_errors}")
-                # Reparar automáticamente URLs de imagen problemáticas (buscar mejor imagen en la lista de images)
+                # Reparar automáticamente URLs de imagen problemáticas
                 for art, qa_res in zip(articles_to_process, qa_results):
                     if qa_res.severity == 'error' and any(i['field'] == 'image_url' for i in qa_res.issues):
-                        # Intentar encontrar una buena imagen de la lista art['images']
-                        candidate_imgs = art.get('images', [])
+                        # Item 4: candidatos provistos por QA (lea la clave real
+                        # images_urls y proponga primero el original desufijado)
+                        candidate_imgs = suggest_image_repair_candidates(art)
                         fixed = False
                         for cand in candidate_imgs:
-                            if QAAuditor.is_valid_image_url(cand) and cand != art.get('image_url'):
+                            if cand != art.get('image_url'):
                                 logger.info(f"  [QA-Paso2] Reparación automática article={art.get('id')} imagen → {cand[:70]}")
                                 art['image_url'] = cand
                                 art['og_image_url'] = cand

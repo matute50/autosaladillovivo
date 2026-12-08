@@ -87,6 +87,15 @@ def canonicalize_image_url(raw_url: str, base_url: str) -> Optional[str]:
         if pattern in path_lower:
             return None
 
+    # Item 4: limpiar sufijos de tamaño de WordPress (-80x80, -1024x576, etc.)
+    # para usar siempre la imagen original full. Conserva query string.
+    full_url = re.sub(
+        r"-\d+x\d+(\.(?:webp|jpg|jpeg|png|gif))(\?[^\s]*)?$",
+        r"\1\2",
+        full_url,
+        flags=re.IGNORECASE,
+    )
+
     return full_url
 
 
