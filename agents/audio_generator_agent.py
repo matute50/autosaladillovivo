@@ -70,7 +70,7 @@ from utils.gemini_tts_rotator import (
     GEMINI_TTS_MODEL_DEFAULT,
     is_wav_payload,
 )
-from utils.ssml_builder import build_ssml, build_gemini_prompt, apply_rioplatense_phonetics, STYLE_TAG
+from utils.ssml_builder import build_ssml, build_gemini_prompt, build_gemini_parts, apply_rioplatense_phonetics, STYLE_TAG
 from constants.voice_directing import ROLES, ROLE_CONDUCTOR, ROLE_COCONDUCTOR, STYLE_BOLETIN
 try:
     from utils.tts_phonetic_adapter import adapt_text_for_tts
@@ -393,7 +393,8 @@ class AudioGeneratorAgent:
             return None
 
     def text_to_speech(self, text: str, language: str = 'es', institutional_tone: bool = False, voice: Optional[str] = None,
-                       prefer_engine: Optional[str] = None) -> Optional[bytes]:
+                       prefer_engine: Optional[str] = None, narration_parts: Optional[list] = None,
+                       tono: Optional[str] = None) -> Optional[bytes]:
         """
         Convierte texto a audio con máxima fidelidad rioplatense.
         Orden de motores (política de Saladillo Vivo, sin excepción):
@@ -413,6 +414,21 @@ class AudioGeneratorAgent:
         # rechazarla, así un problema de formato nunca manda el audio a Edge TTS.
         if prefer_engine in (None, 'gemini'):
             try:
+                # wiring multipart por tramo: el redactor ya particionó y asignó
+                # actitud/ritmo por tramo (narracion_parts) → un solo request con
+                # el MISMO voice_id y la entonación de cada tramo preservada.
+                # Si el multipart falla se cae al MONO de Gemini, nunca directo a Rime.
+                wire_parts = build_gemini_parts(narration_parts) if narration_parts else []
+                if wire_parts:
+                    try:
+                        audio_bytes = gemini_rotator.synthesize_parts(wire_parts, tono=tono)
+                        if audio_bytes and len(audio_bytes) > 1000:
+                            self._last_engine = 'gemini'
+                            logger.info(f"✅ Gemini TTS MULTIPARTE [{GEMINI_TTS_MODEL_DEFAULT}] {len(wire_parts)} tramos: {len(audio_bytes)} bytes | VOZ: {GEMINI_VOICE} | SOUL.md aplicado")
+                            return audio_bytes
+                        logger.warning(f"⚠️ Gemini TTS MULTIPARTE sin audio → reintento mono [{GEMINI_TTS_MODEL_DEFAULT}]")
+                    except Exception as e:
+                        logger.warning(f"⚠️ Gemini TTS MULTIPARTE falló ({type(e).__name__}: {e}) → reintento mono [{GEMINI_TTS_MODEL_DEFAULT}]")
                 prompt = build_ssml(text)
                 audio_bytes = gemini_rotator.synthesize(prompt, style=STYLE_BOLETIN)
                 if audio_bytes and len(audio_bytes) > 1000:
@@ -809,12 +825,15 @@ class AudioGeneratorAgent:
         except Exception:
             return None
 
-    def process_article_audio(self, article_id: Union[int, str], title: str, text: str, description: str = "") -> Optional[str]:
+    def process_article_audio(self, article_id: Union[int, str], title: str, text: str, description: str = "",
+                              narration_parts: Optional[list] = None, tono: Optional[str] = None) -> Optional[str]:
         """
         Proceso completo: limpia texto, genera audio con TTS (voz alternada por
         noticia), ensambla 1 segundo de silencio + frase institucional al azar,
         optimiza y sube a Storage.
         Regla editorial 7.1: la meta_description es exclusiva de SEO y NUNCA se locuta.
+        narration_parts: tramos del redactor con su estilo (síntesis multipart si el
+        motor lo soporta; el texto unido queda igual que mono para los respaldos).
         Retorna la URL pública del audio o None si falla.
         """
         clean_title = self.clean_text_for_speech(title)
@@ -826,6 +845,22 @@ class AudioGeneratorAgent:
         # Adaptador fonético determinista para Edge TTS (respiración, números en
         # palabras, siglas desglosadas, extranjerismos rioplatenses)
         body_speech = adapt_text_for_tts(body_speech, final_pause=True)
+
+        # Adaptación por tramo: el mismo adaptador aplicado a cada tramo del
+        # redactor (final_pause solo en el último) para que el multipart suene
+        # idéntico al mono pero preservando el corte de entonación por tramo.
+        parts_speech: Optional[list] = None
+        if narration_parts:
+            _usable = [p for p in narration_parts if isinstance(p, dict) and str(p.get("text", "")).strip()]
+            for _i, _p in enumerate(_usable):
+                _txt = adapt_text_for_tts(self.clean_text_for_speech(str(_p["text"])),
+                                          final_pause=(_i == len(_usable) - 1))
+                if not _txt:
+                    continue
+                _meta = _p.get("speech_metadata") or {}
+                _style = str(_meta.get("style", "")) if isinstance(_meta, dict) else ""
+                parts_speech = parts_speech or []
+                parts_speech.append({"text": _txt, "speech_metadata": {"style": _style}})
 
         # Voz alternada por noticia (directiva editorial): Tomas / Elena
         voice = self.next_voice()
@@ -843,7 +878,8 @@ class AudioGeneratorAgent:
         closing_text = closing_phrase
         
         # 1. Sintetizar cuerpo de la noticia
-        body_audio = self.text_to_speech(body_speech, voice=voice)
+        body_audio = self.text_to_speech(body_speech, voice=voice,
+                                         narration_parts=parts_speech, tono=tono)
         if not body_audio:
             logger.error(f"  [AudioGeneratorAgent] Falló síntesis del cuerpo para artículo {article_id}")
             return None

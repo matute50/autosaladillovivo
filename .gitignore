@@ -53,4 +53,5 @@ yarn-error.log*
 .venv/
 
 # compilados efimeros para pruebas de front con node --test
-/scratch/tsc-out/
+/scratch/
+data/news_local.db

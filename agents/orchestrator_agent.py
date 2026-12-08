@@ -373,7 +373,9 @@ class OrchestratorAgent:
                     article_id=art_id,
                     title=title,
                     text=text,
-                    description=desc
+                    description=desc,
+                    narration_parts=art.get('narracion_parts'),
+                    tono=art.get('tono')
                 )
                 if audio_url:
                     art['audio_url'] = audio_url
@@ -434,7 +436,9 @@ class OrchestratorAgent:
                     audio_url=audio_url,
                     image_urls=image_urls,
                     audio_duration=art.get('audio_duration'),
-                    visuals=art.get('slide_visuals')
+                    visuals=art.get('slide_visuals'),
+                    narration_parts=art.get('narracion_parts'),
+                    tono=art.get('tono')
                 )
                 if slide_url:
                     art['url_slide'] = slide_url

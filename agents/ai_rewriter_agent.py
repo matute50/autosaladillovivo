@@ -397,11 +397,11 @@ RESPONDE EXCLUSIVAMENTE CON UN OBJETO JSON VÁLIDO CON ESTA ESTRUCTURA EXACTA:
   "titulo_gancho_imagen": "Un solo gancho visual para la foto (ideal 4 a 8 palabras, máximo 14)",
   "contenido_optimizado": "Texto radial de 80 a 110 palabras: arranque de impacto, desarrollo de impacto comunitario y frase conclusiva de cierre; números en letras; puntuación estratégica...",
   "narracion_parts": [
-    {{"text": "Gancho inicial (12 a 40 palabras), listo para leerse palabra por palabra",
+    {{"text": "Gancho inicial (12 a 40 palabras), listo para leerse palabra por palabra.",
       "speech_metadata": {{"style": "formal news broadcast, authoritative, clear diction"}}}},
-    {{"text": "Desarrollo informativo con comas respiratorias y datos desgranados",
+    {{"text": "Desarrollo informativo con comas respiratorias y datos desgranados.",
       "speech_metadata": {{"style": "composed, analytical, measured pacing"}}}},
-    {{"text": "Servicio o cierre cívico con frase conclusiva",
+    {{"text": "Servicio o cierre cívico con frase conclusiva.",
       "speech_metadata": {{"style": "calm, reassuring civic guidance, clear cadence"}}}}
   ],
   "meta_description": "Resumen conciso para SEO...",

@@ -207,8 +207,9 @@ class TestAgentIntegrationQA:
         agent.TTS_QA_MAX_RETRIES = 1
 
         # Mock text_to_speech_rioplatense y QA para no tocar red
+        # (kwargs: la firma admite narration_parts/tono para síntesis multipart)
         monkeypatch.setattr(
-            agent, "text_to_speech_rioplatense", lambda t: b"audiofake" * 300
+            agent, "text_to_speech_rioplatense", lambda t, **kw: b"audiofake" * 300
         )
         monkeypatch.setattr(
             agent, "_run_tts_post_qa", lambda ab, t, aid: (False, _FakeReport())
@@ -223,7 +224,7 @@ class TestAgentIntegrationQA:
         agent.TTS_QA_MAX_RETRIES = 1
 
         calls = []
-        def tts(t):
+        def tts(t, **kw):
             calls.append(t)
             return b"audiofake" * 300
 

@@ -7,6 +7,7 @@ import random
 from typing import List
 
 from constants.tts_tags import RIOP_LATENT_TAG
+from constants.voice_directing import STYLE_BOLETIN
 from utils.tts_normalizer import ensure_closing_punctuation
 
 INSTITUTIONAL_CLOSINGS = [
@@ -176,6 +177,29 @@ def build_gemini_prompt(text: str) -> str:
         return ""
     # cierre oracional en el alambre: si el caller no normalizó por tramos,
     # al menos el texto locutado cierra con descenso tonal garantizado
-    from utils.tts_normalizer import ensure_closing_punctuation
     processed = ensure_closing_punctuation(processed)
     return f"{RIOP_LATENT_TAG} {processed}"
+
+
+def build_gemini_parts(narracion_parts: List[dict], default_style: str = "") -> List[dict]:
+    """Arma el wire multipart: cada tramo del redactor con su estilo propio.
+
+    Equivalente a build_gemini_prompt por tramo (tag SOUL + fonética + cierre
+    oracional), listo para gemini_tts_rotator.synthesize_parts: un único
+    request, el MISMO voice_id, N tramos con su actitud/ritmo. Sin estilo
+    → preset de boletín general.
+    """
+    out: List[dict] = []
+    for part in narracion_parts or []:
+        if not isinstance(part, dict):
+            continue
+        text = str(part.get("text", "")).strip()
+        if not text:
+            continue
+        meta = part.get("speech_metadata") or {}
+        style = str(meta.get("style", "")).strip() if isinstance(meta, dict) else ""
+        wire = build_gemini_prompt(text)
+        if not wire:
+            continue
+        out.append({"text": wire, "speech_metadata": {"style": style or default_style or STYLE_BOLETIN}})
+    return out

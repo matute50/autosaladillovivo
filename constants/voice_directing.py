@@ -239,6 +239,9 @@ REDACTOR_JSON_RULES = f"""
       anticipación, doble guion (— o --) para incisos, y MAYÚSCULAS sólo en una o dos palabras
       de golpe de tensión (máximo {MAX_EMPHASIS_WORDS_PER_NEWS} por noticia).
       Nombres de calles, cifras, fechas y horarios deben venir YA listos para leerse en voz alta.
+      CIERRE OBLIGATORIO POR TRAMO: cada "text" DEBE terminar con signo oracional (punto,
+      signo de exclamación o de interrogación, o puntos suspensivos). El motor cierra ahí la
+      entonación; un tramo sin cierre se empalma al siguiente sin respiración.
    c) La sumatoria de los "text" de narracion_parts debe coincidir con el texto de "contenido"
       (sin agregar ni quitar información).
 """

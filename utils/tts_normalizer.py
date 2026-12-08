@@ -27,6 +27,7 @@ style en inglés de 2 a 6 palabras, sin género/edad/procedencia).
 """
 import os
 import re
+import json
 import logging
 from typing import Dict, List, Optional, Tuple
 
@@ -674,13 +675,19 @@ def repair_parts(parts: List[Dict], *, section: str = "", tono: str = "") -> Tup
         text = str(part.get("text", ""))
         # tags vocales no permitidas y acotaciones que normalize_text no traduce:
         # van en "style", nunca en "text" (todo lo que llega a "text" se lee literal).
-        text = _TAG_RE.sub(
-            lambda m: m.group(0)
-            if _strip_accents(m.group(1).strip().lower()) in ALLOWED_VOCAL_TAGS else "",
-            text,
-        )
+        # Las whitelisted se PROTEGEN con placeholders porque el strip de [<>] de
+        # abajo les sacaría los ángulos y "short pause" viajaría leído literal.
+        kept_tags: List[str] = []
+        def _keep_allowed_tag(m: re.Match) -> str:
+            if _strip_accents(m.group(1).strip().lower()) in ALLOWED_VOCAL_TAGS:
+                kept_tags.append(m.group(0))
+                return f"__VKEEP{len(kept_tags) - 1}__"
+            return ""
+        text = _TAG_RE.sub(_keep_allowed_tag, text)
         text = _STAGE_DIR_RE.sub("", text)
         text = re.sub(r"[<>]", "", text)
+        for _i, _tag in enumerate(kept_tags):
+            text = text.replace(f"__VKEEP{_i}__", _tag)
         text = re.sub(r"\s{2,}", " ", text).strip()
         if not text:
             avisos.append(f"tramo {idx + 1}: descartado en repair (sin texto sintetizable)")
@@ -696,6 +703,45 @@ def repair_parts(parts: List[Dict], *, section: str = "", tono: str = "") -> Tup
         out.append({"text": ensure_closing_punctuation(text), "speech_metadata": {"style": style}})
 
     return out, avisos
+
+
+def resolve_article_parts(article: Dict) -> Optional[List[Dict]]:
+    """Lee los tramos narrativos de un artículo (dict del orquestrador o fila DB).
+
+    Prioridad:
+      1) 'narracion_parts' — flujo en vivo del orquestrador (ya validados por el rewriter).
+      2) 'body_voice_tuning' — tramos persistidos por storage_agent como string JSON
+         [{"text": "...", "style": "..."}] (columna existente de la tabla articles).
+    Devuelve None si no hay tramos válidos: el caller mantiene la síntesis mono.
+    """
+    if not isinstance(article, dict):
+        return None
+
+    raw = article.get("narracion_parts")
+    if isinstance(raw, list):
+        parts = [p for p in raw if isinstance(p, dict) and str(p.get("text", "")).strip()]
+        if parts:
+            return parts
+
+    raw = article.get("body_voice_tuning")
+    if isinstance(raw, str) and raw.strip():
+        try:
+            raw = json.loads(raw)
+        except (ValueError, TypeError):
+            return None
+    if isinstance(raw, list):
+        out: List[Dict] = []
+        for p in raw:
+            if not isinstance(p, dict):
+                continue
+            text = str(p.get("text", "")).strip()
+            if not text:
+                continue
+            style = str(p.get("style") or (p.get("speech_metadata") or {}).get("style") or "")
+            out.append({"text": text, "speech_metadata": {"style": style}})
+        if out:
+            return out
+    return None
 
 
 def normalize_parts(parts: List[Dict]) -> List[Dict]:

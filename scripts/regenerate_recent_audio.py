@@ -27,6 +27,7 @@ import requests
 from agents.audio_generator_agent import AudioGeneratorAgent
 from agents.slide_generator_agent import SlideGeneratorAgent
 from agents.storage_agent import StorageAgent
+from utils.tts_normalizer import resolve_article_parts
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
@@ -43,7 +44,8 @@ def main():
     resp = requests.get(
         storage.base_rest_url,
         params={
-            "select": "id,title,text,meta_description,image_url,images_urls,audio_url,url_slide,created_at",
+            "select": "id,title,text,meta_description,image_url,images_urls,audio_url,url_slide,created_at,"
+                      "tono,body_voice_tuning",
             "is_published": "eq.true",
             "created_at": f"gte.{cutoff}",
             "order": "created_at.desc",
@@ -72,6 +74,8 @@ def main():
             title=title,
             text=text,
             description=row.get("meta_description") or "",
+            narration_parts=resolve_article_parts(row),
+            tono=row.get("tono"),
         )
         if not audio_url:
             print(f"    ❌ audio falló, dejo el registro intacto")
@@ -93,6 +97,8 @@ def main():
                 audio_url=audio_url,
                 image_urls=images_urls,
                 audio_duration=dur,
+                narration_parts=resolve_article_parts(row),
+                tono=row.get("tono"),
             )
         except Exception as e:
             print(f"    ⚠️ slide falló: {type(e).__name__}: {e}")

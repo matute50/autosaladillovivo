@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import requests
 from agents.slide_generator_agent import SlideGeneratorAgent
 from agents.storage_agent import StorageAgent
+from utils.tts_normalizer import resolve_article_parts
 
 logging.basicConfig(
     level=logging.INFO,
@@ -45,7 +46,8 @@ def fetch_articles(storage: StorageAgent, limit: int) -> list:
         storage.base_rest_url,
         params={
             "select": "id,title,text,audio_url,images_urls,image_url,url_slide,"
-                       "animation_duration,is_published,created_at,featureStatus",
+                       "animation_duration,is_published,created_at,featureStatus,"
+                       "tono,body_voice_tuning",
             "is_published": "eq.true",
             "order": "created_at.desc",
             "limit": str(limit),
@@ -126,6 +128,8 @@ def process_single(
             audio_url=audio_url,
             image_urls=imgs,
             audio_duration=dur,
+            narration_parts=resolve_article_parts(row),
+            tono=row.get("tono"),
         )
         if new_url:
             log.info(f"[{art_id}] ✅ Slide regenerated: {new_url[:70]}...")

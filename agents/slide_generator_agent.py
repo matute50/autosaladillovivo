@@ -193,13 +193,14 @@ class SlideGeneratorAgent:
         )
         return False, report
 
-    def synthesize_audio_with_qa(self, text: str, article_id) -> tuple:
+    def synthesize_audio_with_qa(self, text: str, article_id, narration_parts: Optional[list] = None,
+                                 tono: Optional[str] = None) -> tuple:
         """Genera audio, valida con QA, y reintenta una vez si falla.
 
         Retorna (audio_bytes: Optional[bytes], audio_ok: bool).
         audio_ok=True si QA pasó o si estamos en warn/enforce y decidimos continuar.
         """
-        audio_bytes = self.text_to_speech_rioplatense(text)
+        audio_bytes = self.text_to_speech_rioplatense(text, narration_parts=narration_parts, tono=tono)
         if not audio_bytes:
             return None, False
 
@@ -361,7 +362,9 @@ class SlideGeneratorAgent:
         file_hash = hashlib.md5(hash_input.encode()).hexdigest()[:8]
         return f"slide_{article_id}_{file_hash}.html"
 
-    def text_to_speech_rioplatense(self, text: str, language: str = 'es-ES') -> Optional[bytes]:
+    def text_to_speech_rioplatense(self, text: str, language: str = 'es-ES',
+                                   narration_parts: Optional[list] = None,
+                                   tono: Optional[str] = None) -> Optional[bytes]:
         """
         Convierte texto a audio con acento rioplatense auténtico.
         MOTOR PRINCIPAL: Gemini 3.8 Flash TTS con reescritura fonética SOUL.md.
@@ -394,8 +397,21 @@ class SlideGeneratorAgent:
 
         if gemini_rotator:
             try:
-                from utils.ssml_builder import build_gemini_prompt
+                from utils.ssml_builder import build_gemini_prompt, build_gemini_parts
                 from constants.voice_directing import STYLE_BOLETIN
+                # wiring multipart por tramo: cada tramo del redactor con su estilo
+                # (mismo voice_id, un solo request); si falla se reintenta el MONO
+                # de Gemini antes de derivar a Voxtral local.
+                wire_parts = build_gemini_parts(narration_parts) if narration_parts else []
+                if wire_parts:
+                    try:
+                        audio_bytes = gemini_rotator.synthesize_parts(wire_parts, tono=tono)
+                        if audio_bytes and len(audio_bytes) > 1000:
+                            self.logger.info(f"✅ Gemini TTS MULTIPARTE en slides: {len(wire_parts)} tramos | {len(audio_bytes)} bytes | VOZ: {getattr(gemini_rotator, 'GEMINI_VOICE', '?')} | SOUL.md aplicado")
+                            return audio_bytes
+                        self.logger.warning("⚠️ Gemini TTS MULTIPARTE sin audio en slides → reintento mono")
+                    except Exception as mp_e:
+                        self.logger.warning(f"⚠️ Gemini TTS MULTIPARTE falló en slides ({type(mp_e).__name__}: {mp_e}) → reintento mono")
                 prompt = build_gemini_prompt(clean_text)
                 audio_bytes = gemini_rotator.synthesize(prompt, style=STYLE_BOLETIN)
                 if audio_bytes and len(audio_bytes) > 1000:
@@ -819,7 +835,9 @@ class SlideGeneratorAgent:
     def process_article_slide(self, article_id: Union[int, str], title: str, text: str,
                               audio_url: str = "", image_urls: Optional[List[str]] = None,
                               audio_duration: Optional[float] = None,
-                              visuals: Optional[Dict] = None) -> Optional[str]:
+                              visuals: Optional[Dict] = None,
+                              narration_parts: Optional[list] = None,
+                              tono: Optional[str] = None) -> Optional[str]:
         """
         Procesa el ciclo completo para un artículo:
         1. Verificación o generación de audio rioplatense (si falta audio_url)
@@ -852,7 +870,9 @@ class SlideGeneratorAgent:
                     f"Slide sin audio_url para artículo {article_id}. "
                     f"Generando voz rioplatense con QA post-TTS..."
                 )
-                audio_bytes, audio_ok = self.synthesize_audio_with_qa(text, article_id)
+                audio_bytes, audio_ok = self.synthesize_audio_with_qa(text, article_id,
+                                                                      narration_parts=narration_parts,
+                                                                      tono=tono)
                 if not audio_ok:
                     self.logger.error(
                         f"QA post-TTS en modo ENFORCE falló para artículo {article_id}; "

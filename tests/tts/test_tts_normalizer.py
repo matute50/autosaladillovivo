@@ -299,3 +299,20 @@ class TestEnsureClosingPunctuation:
               "speech_metadata": {"style": "informative, clear"}}])
         assert partes
         assert partes[0]["text"].endswith((".", "!", "?", "…")), partes[0]["text"]
+
+    def test_repair_parts_preserva_tags_whitelisted_con_angulos(self):
+        # si el modelo viola el contrato e inyecta una tag whitelisted, repair la
+        # mantiene CON ángulos: sin ellos "short pause" viajaría leído literal
+        partes, _ = norm.repair_parts([
+            {"text": "Corte TOTAL en la RN 205 <short pause> desvío por RP 51",
+             "speech_metadata": {"style": "urgent breaking news, alert, rapid pacing"}},
+        ])
+        assert partes
+        assert "<short pause>" in partes[0]["text"]
+        # y las vetadas siguen borrándose
+        partes2, _ = norm.repair_parts([
+            {"text": "Corte TOTAL [voz susurrada] en la ruta <prosody>",
+             "speech_metadata": {"style": "urgent breaking news, alert, rapid pacing"}},
+        ])
+        assert "<prosody>" not in partes2[0]["text"]
+        assert "prosody" not in partes2[0]["text"]

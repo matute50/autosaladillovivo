@@ -240,6 +240,20 @@ class StorageAgent:
                 patch_payload['featureStatus'] = feature_status
             patch_payload['status'] = 'ai_processed'
 
+            # Dirección de voz por tramo: persiste los tramos del redactor (texto +
+            # estilo compactados) para que los regeneradores mantengan la misma
+            # intención actoral. String JSON: sirve igual para columna jsonb o text.
+            _parts = ai_data.get('narracion_parts')
+            if isinstance(_parts, list):
+                _compact = [
+                    {"text": str(_p.get("text", "")).strip(),
+                     "style": str((_p.get("speech_metadata") or {}).get("style", ""))}
+                    for _p in _parts
+                    if isinstance(_p, dict) and str(_p.get("text", "")).strip()
+                ]
+                if _compact:
+                    patch_payload['body_voice_tuning'] = json.dumps(_compact, ensure_ascii=False)
+
             # Guardar también los nuevos campos si existen en la tabla
             hook_title = ai_data.get('titulo_gancho_imagen') or ai_data.get('titulo_gancho')
             if hook_title:
