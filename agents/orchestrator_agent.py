@@ -42,6 +42,7 @@ from .audio_generator_agent import AudioGeneratorAgent
 from .slide_generator_agent import SlideGeneratorAgent
 from .publisher_agent import PublisherAgent
 from .qa_agent import QAAuditor, QAConfig
+from .farmacia_turno_agent import FarmaciaTurnoAgent
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(BASE_DIR, 'data')
@@ -61,6 +62,23 @@ if not logger.handlers:
     sh = logging.StreamHandler(sys.stdout)
     sh.setFormatter(logging.Formatter('%(asctime)s [%(levelname)s] %(message)s', datefmt='%H:%M:%S'))
     logger.addHandler(sh)
+
+
+# ---------------------------------------------------------------------------
+# Notas de farmacia de turno: NUNCA publicarlas como noticia.
+# La capa FarmaciaOverlay del reproductor ya muestra ese dato (lee la tabla
+# `farmacia_turno`, que FarmaciaTurnoAgent refresca por su cuenta), así que
+# la notita diaria de InfoSaladillo no debe aparecer como card ni en rotación.
+# ---------------------------------------------------------------------------
+def filter_notas_de_turno(articulos):
+    """Devuelve (mantenidas, descartadas) excluyendo notas de farmacia de turno."""
+    mantenidas, descartadas = [], []
+    for art in articulos:
+        if FarmaciaTurnoAgent.es_nota_de_turno((art or {}).get('title') or ''):
+            descartadas.append(art)
+        else:
+            mantenidas.append(art)
+    return mantenidas, descartadas
 
 
 # ---------------------------------------------------------------------------
@@ -225,6 +243,14 @@ class OrchestratorAgent:
 
         duplicate_articles = []
         processed_for_state = []
+
+        # Las notas de farmacia de turno no se guardan ni publican: la capa
+        # FarmaciaOverlay del reproductor ya muestra ese dato. Quedan registradas
+        # como tratadas para que el ciclo siguiente no las re-procese.
+        scraped_articles, notas_turno = filter_notas_de_turno(scraped_articles)
+        if notas_turno:
+            logger.info(f"🚫 [PASO 1] {len(notas_turno)} nota(s) de farmacia de turno descartada(s): cubiertas por FarmaciaOverlay.")
+            duplicate_articles.extend(notas_turno)
 
         if not scraped_articles:
             logger.info("ℹ️ No se detectaron noticias nuevas en las portadas.")
@@ -494,6 +520,11 @@ class OrchestratorAgent:
         published_count = 0
         for art in modified_list:
             art_id = art.get('id')
+            # Red de seguridad: si una nota de farmacia de turno llegó hasta acá
+            # (p.ej. borrador viejo recuperado de la DB), no se publica.
+            if FarmaciaTurnoAgent.es_nota_de_turno(art.get('title') or ''):
+                logger.info(f"🚫 [PASO 7] ID {art_id}: nota de farmacia de turno NO publicada (cubre FarmaciaOverlay).")
+                continue
             img = art.get('image_url')
             pub = self.publisher_agent.publish_article(art_id, image_url=img, immediate=self.immediate_publish)
             if pub:
