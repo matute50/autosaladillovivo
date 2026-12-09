@@ -1,3 +1,5 @@
+> **ARCHIVADO (2026-11 → movido a `docs/` el 2026-12-09, ítem 28 de `MEJORAS-2026-12-08.md`):** snapshot puntual de auditoría del 10/11/2026. Los requerimientos A–D (cuerpo íntegro antes de la promo, prohibición de `.split()[:105]`, títulos completos sin recorte, glosario obligatorio) siguen vigentes como contrato editorial; la verificación diaria vive en `scripts/run_tests.sh`, las skills `saladillo-vivo-pipeline-ops` / `saladillo-vivo-slide-verification` y los gate de QA en `agents/qa_agent.py`. Se conserva como respaldo histórico, no como status.
+
 # Reporte de Auditoría Técnica de Desviación de Especificaciones (EGM Drift Report)
 
 **Auditor:** EGM Technical Quality Auditor (`egm-codebase-details`)  
