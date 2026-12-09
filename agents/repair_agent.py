@@ -224,7 +224,7 @@ class RepairLoop:
         summary = {
             'enabled': True,
             'attempted': 0, 'repaired': 0, 'still_error': 0,
-            'skipped_necro': 0, 'skipped_max': 0,
+            'skipped_necro': 0, 'skipped_max': 0, 'skipped_unreparable': 0,
             'details': [],
         }
         if os.environ.get('QA_REPAIR_ENABLED', '1') == '0':
@@ -233,6 +233,19 @@ class RepairLoop:
             return summary
 
         plan = plan_repairs(error_articles or [])
+        # (Item 2 §C, 2026-12-08) Las filas severity error NO reparables por el
+        # loop ('idioma', 'text', etc.) no pueden desaparecer del radar: se
+        # cuentan y se loguean para decisión editorial. Decisión del Advisor:
+        # NO se auto-traducen filas publicadas (audio/slide/gancho acoplados).
+        for art in error_articles or []:
+            if art.get('severity') == 'error' and art.get('article_id') not in plan:
+                summary['skipped_unreparable'] += 1
+                msgs = [f"{i.get('field')}: {i.get('message')}"
+                        for i in art.get('issues', [])
+                        if i.get('severity') == 'error']
+                logger.info(f"[QA-Repair] ID {art.get('article_id')}: error NO reparable "
+                            f"por el loop (requiere decisión editorial, no auto-traducción)"
+                            f" — {msgs}")
         if not plan:
             return summary
 

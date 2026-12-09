@@ -414,3 +414,30 @@ class TestOrchestratorWiring:
         report = {'errors': 1, 'error_articles': 42}
         stub._post_qa_repair(report, self._storage())  # no debe explotar
         assert 'repair' not in report
+
+
+class TestUnreparableVisibility:
+    """Spec §C Item 2: fila severity error cuyo plan queda vacío (ej. 'idioma')
+    no debe desaparecer del radar: skipped_unreparable + log, sin fetch."""
+
+    def test_error_sin_accion_reparable_cuenta_como_unreparable(self, tmp_path, monkeypatch):
+        loop, http, audio, *_ = _make_loop(tmp_path, monkeypatch, {})
+        art = {'article_id': 1376, 'severity': 'error',
+               'title': 'What the Ticket Desk Can Say',
+               'issues': [{'field': 'idioma', 'severity': 'error',
+                           'message': "Título detectado en inglés: 'What the ...'"}]}
+        summary = loop.run([art])
+        assert summary['skipped_unreparable'] == 1
+        assert http.gets == []      # no gasta fetch
+        assert audio.calls == []    # no genera nada
+        assert summary['attempted'] == 0
+
+    def test_error_mixto_reparable_y_unreparable_cuenta_solo_la_no_reparable(self, tmp_path, monkeypatch):
+        loop, http, *_ = _make_loop(tmp_path, monkeypatch, {1378: _row()})
+        art = {'article_id': 1378, 'severity': 'error', 'title': 'Title ok',
+               'issues': [{'field': 'idioma', 'severity': 'error', 'message': 'm'},
+                          {'field': 'audio_url', 'severity': 'error', 'message': 'm2'}]}
+        summary = loop.run([art])
+        # La fila entra al plan (audio reparable) => NO es unreparable.
+        assert summary['skipped_unreparable'] == 0
+        assert summary['attempted'] == 1

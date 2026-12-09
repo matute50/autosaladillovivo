@@ -273,8 +273,16 @@ RESPONDÉ EXCLUSIVAMENTE con este JSON de un solo valor:
         # o terminada en -ron/-ó/-ó/-ían sugiere verbo; si no, cerrar con punto)
         return result
 
-    def create_prompt(self, title, content):
+    def create_prompt(self, title, content, force_espanol=False):
         """Genera el prompt periodístico estricto para estructurar la noticia."""
+        reintento_idioma = ""
+        if force_espanol:
+            reintento_idioma = (
+                "\nREINTENTO OBLIGATORIO DE IDIOMA: la versión anterior fue rechazada "
+                "por el QA del pipeline por no estar en español. Esta vez el output "
+                "completo debe ser 100% español bonaerense: no copies ni una oración "
+                "en el idioma original.\n"
+            )
         return f"""Eres el redactor principal y locutor estrella de "Saladillo Vivo", portal de noticias y radio de Saladillo, Provincia de Buenos Aires. Tu objetivo es transformar noticias frías de agencias o scraping en relatos humanos, cercanos y con perfecto acento rioplatense bonaerense, manteniendo fidelidad absoluta a los hechos, nombres, fechas y citas.
 
 TÍTULO ORIGINAL:
@@ -289,6 +297,8 @@ Si el despacho corresponde a una noticia de orden NACIONAL o INTERNACIONAL sin a
 {{"es_local_regional": false, "motivo_rechazo": "Noticia nacional/internacional sin anclaje local"}}
 
 Si la noticia SÍ es local o regional, incluye "es_local_regional": true y cumple las siguientes 5 directivas:
+
+IDIOMA (innegociable): TODO el output (titular, gancho, cuerpo, meta_description, slide_visuals y narracion_parts) DEBE estar en español bonaerense. Si el original llegó en otro idioma, traducilo al español manteniendo fidelidad absoluta a nombres, números, fechas y citas.{reintento_idioma}
 
 1. TÍTULO VISUAL / GANCHO PARA IMAGEN (titulo_gancho_imagen — MÁXIMO 14 PALABRAS, OBLIGATORIO):
    Rol: Actúa como un editor periodístico profesional y especialista en comunicación digital y diseño editorial. Tu objetivo es escribir el titular visual que va sobre la imagen principal de una noticia: uno solo, pregnante y lo más breve posible.
@@ -787,9 +797,10 @@ RESPONDE EXCLUSIVAMENTE CON UN OBJETO JSON VÁLIDO CON ESTA ESTRUCTURA EXACTA:
             return 'secondary'
         return 'tertiary'
 
-    def rewrite_article(self, article_data):
+    def rewrite_article(self, article_data, force_espanol=False):
         """
         Paso 3: Procesa un artículo con IA (Free-First) y devuelve los campos modificados.
+        force_espanol=True: reintento con directiva de idioma reforzada (gate QA Item 2).
         """
         title = article_data.get('original_title') or article_data.get('title') or ''
         content = article_data.get('original_text') or article_data.get('text') or ''
@@ -797,7 +808,7 @@ RESPONDE EXCLUSIVAMENTE CON UN OBJETO JSON VÁLIDO CON ESTA ESTRUCTURA EXACTA:
 
         print(f"  [AiRewriterAgent] [Paso 3: Modificación con IA] Procesando: \"{title[:50]}...\"")
 
-        prompt = self.create_prompt(title, content)
+        prompt = self.create_prompt(title, content, force_espanol=force_espanol)
         ai_result = None
         used_provider = None
 

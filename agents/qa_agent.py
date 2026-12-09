@@ -174,6 +174,69 @@ def _body_is_radioworthy(body: str) -> Tuple[bool, str]:
     return True, f"OK ({wc} palabras)"
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Gate de idioma (Item 2, 2026-12-08) — heurística determinista de function words.
+# Sólo function words INEQUÍVOCAMENTE inglesas: nombres propios, anglicismos
+# técnicos (streaming, wifi) y cognados no disparan. Deliberadamente fuera del
+# whitelist las ambigüedades con el español: as, it, may, no, si, me, te, se.
+# ─────────────────────────────────────────────────────────────────────────────
+_EN_FUNCTION_WORDS = frozenset({
+    # artículos / demostrativos / posesivos / pronombres
+    'the', 'this', 'that', 'these', 'those', 'there', 'their', 'them', 'they',
+    'your', 'you', 'his', 'her', 'hers', 'him', 'he', 'she', 'we', 'us', 'our',
+    # verbos / auxiliares / modales (conjugaciones inequívocamente inglesas)
+    'is', 'are', 'was', 'were', 'been', 'being', 'have', 'has', 'had', 'does',
+    'did', 'will', 'would', 'could', 'should', 'must', 'not', 'say', 'says',
+    'said', 'can',
+    # preposiciones / conjunciones / adverbios
+    'with', 'from', 'about', 'into', 'between', 'during', 'before', 'after',
+    'without', 'and', 'but', 'or', 'for', 'than', 'then', 'at', 'by', 'on',
+    'in', 'to', 'of', 'over', 'under',
+    # interrogativos e indefinidos
+    'what', 'when', 'where', 'who', 'whom', 'whose', 'why', 'how',
+    'everyone', 'everybody', 'someone', 'somebody', 'everything', 'anything',
+    'nothing', 'one',
+})
+
+
+def _count_en_function_words(text: str) -> Tuple[int, int]:
+    """(hits, tokens): tokens de function words inglesas sobre el total de palabras."""
+    tokens = re.findall(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ']+", text or '')
+    hits = sum(1 for t in tokens if t.lower().strip("'") in _EN_FUNCTION_WORDS)
+    return hits, len(tokens)
+
+
+def _is_non_spanish(text: str, kind: str = 'body') -> bool:
+    """True si el tramo parece inglés (no español rioplatense).
+
+    title: ≥2 function words y densidad ≥25 % (títulos cortos).
+    body:  ≥20 palabras y densidad ≥10 %, o ≥8 function words sueltas.
+    """
+    hits, total = _count_en_function_words(text)
+    if total == 0:
+        return False
+    density = hits / total
+    if kind == 'title':
+        return hits >= 2 and density >= 0.25
+    return (total >= 20 and density >= 0.10) or hits >= 8
+
+
+def detect_language_issues(fields: Dict[str, str]) -> List[Tuple[str, str]]:
+    """Recibe {'titulo_ia': ..., 'contenido_ia': ...} con kind implícito.
+
+    Devuelve [(field, mensaje)] de los tramos detectados en idioma no español.
+    """
+    found = []
+    for field, value in fields.items():
+        if not value:
+            continue
+        kind = 'title' if 'titulo' in field or 'title' in field else 'body'
+        if _is_non_spanish(value, kind=kind):
+            muestra = ' '.join((value or '').split())[:80]
+            found.append((field, f'{field} en idioma no español: "{muestra}"'))
+    return found
+
+
 class QAConfig:
     """Configuración de la auditoría QA"""
     def __init__(self, supabase_url: str, supabase_key: str):
@@ -394,6 +457,17 @@ class QAAuditor:
         elif not meta:
             res.add_issue('meta_description', 'warning', 'Falta meta_description')
 
+        # 6. Gate de idioma (Item 2, 2026-12-08) — duro: title/gancho/cuerpo en
+        # inglés disparan severity 'error' field 'idioma' (un solo issue agrupado).
+        lang = detect_language_issues({
+            'titulo_ia': title,
+            'titulo_gancho_imagen': gancho,
+            'contenido_ia': body,
+        })
+        if lang:
+            res.add_issue('idioma', 'error',
+                'Reescritura en idioma no español — ' + ' | '.join(m for _, m in lang))
+
         return res
 
     def audit_published_article(self, article: Dict) -> QAResult:
@@ -442,6 +516,14 @@ class QAAuditor:
                 res.add_issue('text', 'warning', f'Cuerpo demasiado corto ({wc} palabras)')
             elif wc > 150:
                 res.add_issue('text', 'warning', f'Cuerpo demasiado largo ({wc} palabras)')
+
+        # Gate de idioma (Item 2, 2026-12-08): filas publicadas en inglés quedan
+        # marcadas con error 'idioma'. NO reparable por RepairLoop (title/text están
+        # acoplados a audio/slide/gancho) — queda para decisión editorial manual.
+        lang = detect_language_issues({'title': db_title, 'text': db_text})
+        if lang:
+            res.add_issue('idioma', 'error',
+                'Publicado en idioma no español — ' + ' | '.join(m for _, m in lang))
 
         return res
 

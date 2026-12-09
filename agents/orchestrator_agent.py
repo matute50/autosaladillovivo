@@ -362,23 +362,16 @@ class OrchestratorAgent:
             modified_list.append(art)
             time.sleep(1.0)
 
+        # ── QA-Paso3 + gate duro de idioma (Item 2, 2026-12-08) ──
+        # El gate va ANTES del backup JSON: el respaldo refleja lo que sigue a
+        # publicación. Issue 'idioma' → UN reintento; si persiste, no se publica.
+        modified_list = self._qa_paso3_audit_and_gate(modified_list)
+
         # Guardar en JSON local de respaldo
         with open(os.path.join(DATA_DIR, 'modified_articles.json'), 'w', encoding='utf-8') as f:
             json.dump(modified_list, f, ensure_ascii=False, indent=2)
 
         logger.info(f"✅ [PASO 3] Modificación con IA completada: {len(modified_list)} artículos listos.")
-
-        # ── Auditoría QA Paso 3 ── Verificar resultados de reescritura IA
-        if self.qa:
-            qa_results_r = [self.qa.audit_rewritten_article(a) for a in modified_list]
-            qa_pass = sum(1 for r in qa_results_r if r.is_ok())
-            qa_errors = sum(1 for r in qa_results_r if r.severity == 'error')
-            qa_warns = sum(1 for r in qa_results_r if r.severity == 'warning')
-            logger.info(f"  [QA-Paso3] Aprobados: {qa_pass}/{len(modified_list)}，alertas: {qa_warns}，errores: {qa_errors}")
-            for art, qa_res in zip(modified_list, qa_results_r):
-                if qa_res.severity in ('error', 'warning'):
-                    issues_str = '; '.join(f"{i['field']}:{i['message']}" for i in qa_res.issues)
-                    logger.warning(f"  [QA-Paso3] {art.get('titulo_ia','?')[:40]}... → {issues_str}")
 
         # ----------------------------------------------------------------------
         # PASO 4: GENERACIÓN Y OPTIMIZACIÓN DE AUDIO
@@ -610,6 +603,71 @@ class OrchestratorAgent:
         logger.info(f"🎉 Ciclo completado con éxito en {cycle_report['duration_seconds']:.1f} segundos.")
         save_article_state(DATA_DIR, article_state, processed_articles=modified_list, duplicate_articles=duplicate_articles, status='published')
         return True
+
+    def _qa_paso3_audit_and_gate(self, modified_list):
+        """(Item 2, 2026-12-08) Auditoría QA-Paso3 + gate duro de idioma.
+
+        Issue 'idioma' detectado tras la reescritura → UN reintento de
+        rewrite_article(force_espanol=True). Si el issue persiste, o el
+        reintento es rechazado por el filtro editorial, el artículo NO se
+        publica. Los demás issues conservan el trato anterior (se publican
+        con log). Devuelve la lista que sigue hacia PASO 4.
+        """
+        if not self.qa:
+            return modified_list
+
+        def _idioma(res):
+            return [i for i in res.issues if i.get('field') == 'idioma']
+
+        kept = []
+        qa_pass = qa_errors = qa_warns = qa_blocked = 0
+        for art in modified_list:
+            qa_res = self.qa.audit_rewritten_article(art)
+            if _idioma(qa_res):
+                t = art.get('titulo_ia') or art.get('title') or '?'
+                logger.warning(f"  [QA-Paso3] 🌐 Idioma no español en '{t[:40]}...' "
+                               f"— UN reintento de reescritura en español")
+                retry = self.rewriter_agent.rewrite_article(art, force_espanol=True) or {}
+                art.update(retry)
+                if retry.get('rejected') or retry.get('es_local_regional') is False:
+                    qa_blocked += 1
+                    logger.error(f"  [QA-Paso3] 🚫 Reintento rechazado por filtro editorial "
+                                 f"(no se publica): {t[:50]}")
+                    self._descolgar_draft_si_bloqueado(art)
+                    continue
+                qa_res = self.qa.audit_rewritten_article(art)
+                if _idioma(qa_res):
+                    qa_blocked += 1
+                    logger.error(f"  [QA-Paso3] 🚫 BLOQUEADO por idioma (no se publica): "
+                                 f"{t[:50]} — {[i['message'] for i in _idioma(qa_res)]}")
+                    self._descolgar_draft_si_bloqueado(art)
+                    continue
+                logger.info(f"  [QA-Paso3] ✅ Reintento en español exitoso: "
+                            f"'{(art.get('titulo_ia') or t)[:50]}'")
+            kept.append(art)
+            if qa_res.is_ok():
+                qa_pass += 1
+            elif qa_res.severity == 'error':
+                qa_errors += 1
+            else:
+                qa_warns += 1
+            if qa_res.severity in ('error', 'warning'):
+                issues_str = '; '.join(f"{i['field']}:{i['message']}" for i in qa_res.issues)
+                logger.warning(f"  [QA-Paso3] {art.get('titulo_ia','?')[:40]}... → {issues_str}")
+        extra = f", bloqueados por idioma: {qa_blocked}" if qa_blocked else ""
+        logger.info(f"  [QA-Paso3] Aprobados: {qa_pass}/{len(kept)}, alertas: {qa_warns}, "
+                    f"errores: {qa_errors}{extra}")
+        return kept
+
+    def _descolgar_draft_si_bloqueado(self, art):
+        """Si el artículo bloqueado era un draft nuevo (PASO 2), sacarlo del pool
+        de reencolado (mark_draft_blocked). Los UPDATE bloqueados no escriben DB:
+        la publicación vieja queda intacta por diseño."""
+        if art.get('db_status') == 'draft' and art.get('db_id') and self.storage_agent:
+            try:
+                self.storage_agent.mark_draft_blocked(art['db_id'])
+            except Exception as e:
+                logger.warning(f"  [QA-Paso3] No se pudo descolgar draft {art.get('db_id')}: {e}")
 
     def _post_qa_repair(self, final_qa_report, storage):
         """(Mejora 1, 2026-12-08) Auto-reparación post-QA-Final.

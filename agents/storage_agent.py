@@ -373,6 +373,32 @@ class StorageAgent:
             print(f"  [StorageAgent] Error buscando artículos pendientes: {e}")
             return []
 
+    def mark_draft_blocked(self, article_id, reason='blocked_language'):
+        """(Item 2, 2026-12-08) Sacar un draft del pool de reencolado.
+
+        find_pending_ai_articles reencola status='draft' e is_published=false en
+        cada ciclo. Un draft bloqueado por idioma debe salir de ese pool para no
+        gastar rewriter en vano; queda en la tabla con status='blocked_language'
+        para revisión editorial (backfill_language_gate.py lo releva).
+        """
+        try:
+            resp = requests.patch(
+                self.base_rest_url,
+                params={'id': f'eq.{article_id}'},
+                headers=self.get_headers(return_representation=False),
+                json={'status': reason},
+                timeout=20
+            )
+            if resp.status_code in (200, 204):
+                print(f"  [StorageAgent] Draft ID {article_id} marcado '{reason}' "
+                      f"(fuera del reencolado, queda para revisión editorial)")
+                return True
+            print(f"  [StorageAgent] No se pudo marcar draft {article_id}: HTTP {resp.status_code}")
+            return False
+        except Exception as e:
+            print(f"  [StorageAgent] Error marcando draft {article_id}: {e}")
+            return False
+
     # --------------------------------------------------------------------------
     # ACTUALIZACIÓN DE VIDEO ARA
     # --------------------------------------------------------------------------
