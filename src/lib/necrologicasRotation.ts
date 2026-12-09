@@ -7,7 +7,7 @@ export interface Necrologica {
 }
 
 export const VENTANA_DIAS = 2;
-export const ROTACION_MS = 4000;
+export const ROTACION_MS = 15000;
 
 function parseFechaLocal(fecha: string): Date | null {
   // Fecha como medianoche LOCAL: evita el off-by-one de parsear YYYY-MM-DD como UTC.

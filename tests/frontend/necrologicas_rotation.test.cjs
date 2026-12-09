@@ -14,7 +14,7 @@ const {
 
 test('constantes de la ventana y rotación', () => {
   assert.equal(VENTANA_DIAS, 2);
-  assert.equal(ROTACION_MS, 4000);
+  assert.equal(ROTACION_MS, 15000);
 });
 
 test('enVentana: anteayer a la medianoche con hoy recién pasada la 00:01 sigue dentro', () => {
