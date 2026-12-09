@@ -56,3 +56,14 @@ yarn-error.log*
 # compilados efimeros para pruebas de front con node --test
 /scratch/
 data/news_local.db
+
+# ── item 29 (2026-12-09): basura tracked eliminada / artefactos efimeros ──
+# se regeneran en runtime (Ara) o son residuos de build / descargas accidentales
+_single_clip_*.json
+guion_ara_*.json
+build_error.log
+build_output.log
+/data.db
+/videos intro.txt
+/test_import.ts
+/https:/
