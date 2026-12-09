@@ -73,6 +73,40 @@ def strip_media_mentions(text):
     return clean.strip(' -–—|:.').strip()
 
 
+# --- Barrera editorial de apodos de clubes y gentilicios ---------------------
+# (feedback del usuario 2026-12-09: Club Social y Deportivo Jacobo Urso NO tiene
+#  ninguna relación con Boca Juniors, y el gentilicio local es "saladillense",
+#  nunca "saladillero").
+#
+# Los apodos deportivos son propiedad del club que los tiene: "Xeneize" es de Boca
+# Juniors y "Millonario" de River. Aplicarlos a un club local inventa una identidad
+# que no existe. Regla: un club de Saladillo se nombra por su nombre, sin apodo.
+_FOREIGN_APODO_RE = re.compile(
+    r'\b(?:xene[ei]ze|millonario|cocolichi|ballet[ -]?azul|el[ -]?tibur[óo]n)\b',
+    re.IGNORECASE
+)
+
+# Sustituciones concretas y auditadas: solo formas incorrectas ya vistas.
+_GUARDRAIL_REPLACEMENTS = [
+    (re.compile(r'\bxene[ei]ze\s+(?:saladillens[ea]s?|saladiller[oa]s?)\b', re.IGNORECASE),
+     'Jacobo Urso'),
+    # El plural va antes que el singular: "saladilleros" no puede quedar
+    # en "saladillenses" a medias.
+    (re.compile(r'\bsaladiller(?:os|as)\b', re.IGNORECASE), 'saladillenses'),
+    (re.compile(r'\bsaladiller[oa]\b', re.IGNORECASE), 'saladillense'),
+]
+
+
+def apply_editorial_guardrails(text):
+    """Endereza apodos deportivos ajenos y gentilicios incorrectos (barrera dura)."""
+    if not text:
+        return ""
+    clean = str(text)
+    for pattern, replacement in _GUARDRAIL_REPLACEMENTS:
+        clean = pattern.sub(replacement, clean)
+    return clean
+
+
 def load_env_variables():
     """Carga variables dando máxima prioridad al .env.local y .env del proyecto sobre el entorno."""
     env = dict(os.environ)
@@ -181,6 +215,14 @@ class AiRewriterAgent:
         last = words[-1].lower().strip(',.¡!¿?;:')
         if last in self._DANGLING_WORDS:
             return False, f"el gancho termina en '{last}': la frase queda incompleta"
+        apodo = _FOREIGN_APODO_RE.search(g)
+        if apodo:
+            return False, (f"el gancho usa el apodo '{apodo.group(0)}': los clubes de Saladillo "
+                           "se nombran por su nombre (Club Jacobo Urso, Huracán de Saladillo), "
+                           "nunca con apodos de clubes de afuera")
+        if re.search(r'\bsaladiller[oa]s?\b', g, re.IGNORECASE):
+            return False, ("el gancho dice 'saladillero': el gentilicio correcto es "
+                           "'saladillense'")
         return True, "ok"
 
     def _call_provider(self, prov_key: str, prompt: str, prov: dict):
@@ -211,6 +253,7 @@ REGLA DE ORO — COHERENCIA · DESARROLLO · CIERRE:
 
 LONGITUD: ideal 4 a 8 palabras, máximo 14. Sujeto + verbo de acción en indicativo. Sin puntos suspensivos.
 VERACIDAD: 100% fiel al hecho real. Cero clickbait. Nunca mencionar medios de origen ni fórmulas de atribución.
+APODOS Y GENTILICIOS: nunca apodos de clubes de afuera (Xeneize, Millonario) para un club de Saladillo; el gentilicio local es "saladillense".
 ELEGÍ VOS el enfoque que mejor le quede al hecho: contraste, juego de palabras, intriga legítima, acción ultra-corta o estructura con dos puntos.
 
 PROBLEMA DETECTADO EN EL INTENTO ANTERIOR: {motivo}
@@ -391,6 +434,13 @@ IDIOMA (innegociable): TODO el output (titular, gancho, cuerpo, meta_description
    - Meta descripción SEO concisa de máximo 155 caracteres.
    - 4 a 6 palabras clave locales ("Saladillo", etc.).
    - IMPORTANTE: la meta descripción es un campo EXCLUSIVO de SEO (resultado de Google y previews). NUNCA se locuta ni se agrega al cuerpo radial.
+
+8. APODOS Y GENTILICIOS LOCALES (aplica a titulo_radial, titulo_gancho_imagen y contenido_optimizado):
+   - Está PROHIBIDO aplicar a un club de Saladillo un apodo deportivo que pertenece a un club de afuera. "Xeneize" es de Boca Juniors y "Millonario" de River Plate: NUNCA "el Xeneize saladillense", "el Xeneice de Saladillo" ni ninguna variante.
+   - Club Social y Deportivo Jacobo Urso NO tiene ninguna relación con Boca Juniors ni con River. Se lo nombra SIEMPRE por su nombre: "Jacobo Urso" o "Club Jacobo Urso". Lo mismo para Huracán de Saladillo, Deportivo Cazón, Defensores de Del Carril y cualquier club local.
+   - Está PROHIBIDO inventar apodos o comparaciones con clubes de Primera División que el texto original no afirma.
+   - El gentilicio correcto es "SALADILLENSE" (plural "saladillenses"). "Saladillero" es un error: no se escribe, no se locuta.
+   - Si hace falta una forma breve para el ritmo, usá "el club", "el equipo local" o "el elenco de [localidad]", nunca un apodo ajeno.
 
 4. ELEMENTOS VISUALES PARA SLIDE Y LOWER THIRDS DINÁMICOS:
    Analiza el despacho y selecciona el mejor formato visual televisivo según los recursos de la noticia:
@@ -902,7 +952,9 @@ RESPONDE EXCLUSIVAMENTE CON UN OBJETO JSON VÁLIDO CON ESTA ESTRUCTURA EXACTA:
         # (regla 5 del prompt + skill saladillo-news-editorial-filter sección 7.2)
         for _field in ('titulo_radial', 'titulo_gancho_imagen', 'contenido_optimizado'):
             if ai_result.get(_field):
-                ai_result[_field] = strip_media_mentions(ai_result[_field])
+                ai_result[_field] = apply_editorial_guardrails(
+                    strip_media_mentions(ai_result[_field])
+                )
 
         # Limitar meta_description estrictamente a <= 155 caracteres para SEO
         raw_meta = ai_result.get('meta_description') or title[:150]
