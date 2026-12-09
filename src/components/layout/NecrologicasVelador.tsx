@@ -40,35 +40,32 @@ export default function NecrologicasVelador() {
   return (
     <section
       aria-label="Necrológicas"
-      className="w-full rounded-lg bg-black p-4 text-white border border-neutral-900"
+      className="w-full rounded-lg bg-black text-white border border-neutral-900 overflow-hidden"
     >
-      <div className="flex justify-center mb-2">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src="/assets/necrologicas/vela.gif"
-          alt=""
-          className="h-20 w-auto object-contain"
-        />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/assets/necrologicas/vela.gif"
+        alt=""
+        className="w-full h-auto"
+      />
+      <div className="p-4">
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={`${persona.nombre}-${persona.fecha_fallecimiento}`}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.8 }}
+            className="text-center min-h-[72px] flex flex-col justify-center"
+          >
+            <p className="text-[13.5px] text-neutral-400">{formatearFechaArg(persona.fecha_fallecimiento)}</p>
+            <p className="font-semibold leading-snug text-[15px]">{persona.nombre}</p>
+            {persona.edad !== null && (
+              <p className="text-[13.5px] text-neutral-300">de {persona.edad} años</p>
+            )}
+          </motion.div>
+        </AnimatePresence>
       </div>
-      <h3 className="text-xs uppercase tracking-widest text-neutral-400 text-center mb-2">
-        Necrológicas
-      </h3>
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={`${persona.nombre}-${persona.fecha_fallecimiento}`}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.8 }}
-          className="text-center min-h-[72px] flex flex-col justify-center"
-        >
-          <p className="font-semibold leading-snug">{persona.nombre}</p>
-          {persona.edad !== null && (
-            <p className="text-sm text-neutral-300">de {persona.edad} años</p>
-          )}
-          <p className="text-sm text-neutral-400">{formatearFechaArg(persona.fecha_fallecimiento)}</p>
-        </motion.div>
-      </AnimatePresence>
     </section>
   );
 }
