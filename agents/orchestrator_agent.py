@@ -605,13 +605,15 @@ class OrchestratorAgent:
         return True
 
     def _qa_paso3_audit_and_gate(self, modified_list):
-        """(Item 2, 2026-12-08) Auditoría QA-Paso3 + gate duro de idioma.
+        """(Item 2+3, 2026-12-08) Auditoría QA-Paso3 + gate duro de idioma y longitud.
 
-        Issue 'idioma' detectado tras la reescritura → UN reintento de
-        rewrite_article(force_espanol=True). Si el issue persiste, o el
-        reintento es rechazado por el filtro editorial, el artículo NO se
-        publica. Los demás issues conservan el trato anterior (se publican
-        con log). Devuelve la lista que sigue hacia PASO 4.
+        Issue 'idioma' → UN reintento rewrite_article(force_espanol=True).
+        Issue 'cuerpo_largo' (severity error) → UN reintento rewrite_article(force_breve=True).
+        Si ambos aparecen, se hace UN ÚNICO reintento con ambas directivas combinadas.
+        Si el issue persiste, o el reintento es rechazado por el filtro editorial, el
+        artículo NO se publica (draft descolgado con el motivo correspondiente). Los
+        demás issues conservan el trato anterior (se publican con log). Devuelve la
+        lista que sigue hacia PASO 4.
         """
         if not self.qa:
             return modified_list
@@ -619,30 +621,52 @@ class OrchestratorAgent:
         def _idioma(res):
             return [i for i in res.issues if i.get('field') == 'idioma']
 
+        def _largo(res):
+            return [i for i in res.issues
+                    if i.get('field') == 'cuerpo_largo' and i.get('severity') == 'error']
+
         kept = []
         qa_pass = qa_errors = qa_warns = qa_blocked = 0
         for art in modified_list:
             qa_res = self.qa.audit_rewritten_article(art)
-            if _idioma(qa_res):
+            lang = _idioma(qa_res)
+            largo = _largo(qa_res)
+            if lang or largo:
                 t = art.get('titulo_ia') or art.get('title') or '?'
-                logger.warning(f"  [QA-Paso3] 🌐 Idioma no español en '{t[:40]}...' "
-                               f"— UN reintento de reescritura en español")
-                retry = self.rewriter_agent.rewrite_article(art, force_espanol=True) or {}
+                motivos = []
+                if lang:
+                    motivos.append('🌐 idioma')
+                if largo:
+                    motivos.append('✂️ cuerpo largo')
+                logger.warning(f"  [QA-Paso3] {' + '.join(motivos)} en '{t[:40]}...' "
+                               f"— UN reintento de reescritura")
+                kwargs = {}
+                if lang:
+                    kwargs['force_espanol'] = True
+                if largo:
+                    kwargs['force_breve'] = True
+                retry = self.rewriter_agent.rewrite_article(art, **kwargs) or {}
                 art.update(retry)
                 if retry.get('rejected') or retry.get('es_local_regional') is False:
                     qa_blocked += 1
                     logger.error(f"  [QA-Paso3] 🚫 Reintento rechazado por filtro editorial "
                                  f"(no se publica): {t[:50]}")
-                    self._descolgar_draft_si_bloqueado(art)
+                    self._descolgar_draft_si_bloqueado(art, 'blocked_language')
                     continue
                 qa_res = self.qa.audit_rewritten_article(art)
                 if _idioma(qa_res):
                     qa_blocked += 1
                     logger.error(f"  [QA-Paso3] 🚫 BLOQUEADO por idioma (no se publica): "
                                  f"{t[:50]} — {[i['message'] for i in _idioma(qa_res)]}")
-                    self._descolgar_draft_si_bloqueado(art)
+                    self._descolgar_draft_si_bloqueado(art, 'blocked_language')
                     continue
-                logger.info(f"  [QA-Paso3] ✅ Reintento en español exitoso: "
+                if _largo(qa_res):
+                    qa_blocked += 1
+                    logger.error(f"  [QA-Paso3] 🚫 BLOQUEADO por cuerpo largo (no se publica): "
+                                 f"{t[:50]} — {[i['message'] for i in _largo(qa_res)]}")
+                    self._descolgar_draft_si_bloqueado(art, 'blocked_length')
+                    continue
+                logger.info(f"  [QA-Paso3] ✅ Reintento exitoso: "
                             f"'{(art.get('titulo_ia') or t)[:50]}'")
             kept.append(art)
             if qa_res.is_ok():
@@ -654,18 +678,19 @@ class OrchestratorAgent:
             if qa_res.severity in ('error', 'warning'):
                 issues_str = '; '.join(f"{i['field']}:{i['message']}" for i in qa_res.issues)
                 logger.warning(f"  [QA-Paso3] {art.get('titulo_ia','?')[:40]}... → {issues_str}")
-        extra = f", bloqueados por idioma: {qa_blocked}" if qa_blocked else ""
+        extra = f", bloqueados: {qa_blocked}" if qa_blocked else ""
         logger.info(f"  [QA-Paso3] Aprobados: {qa_pass}/{len(kept)}, alertas: {qa_warns}, "
                     f"errores: {qa_errors}{extra}")
         return kept
 
-    def _descolgar_draft_si_bloqueado(self, art):
+    def _descolgar_draft_si_bloqueado(self, art, reason='blocked_language'):
         """Si el artículo bloqueado era un draft nuevo (PASO 2), sacarlo del pool
-        de reencolado (mark_draft_blocked). Los UPDATE bloqueados no escriben DB:
-        la publicación vieja queda intacta por diseño."""
+        de reencolado (mark_draft_blocked) con el motivo del bloqueo
+        ('blocked_language' | 'blocked_length'). Los UPDATE bloqueados no escriben
+        DB: la publicación vieja queda intacta por diseño."""
         if art.get('db_status') == 'draft' and art.get('db_id') and self.storage_agent:
             try:
-                self.storage_agent.mark_draft_blocked(art['db_id'])
+                self.storage_agent.mark_draft_blocked(art['db_id'], reason)
             except Exception as e:
                 logger.warning(f"  [QA-Paso3] No se pudo descolgar draft {art.get('db_id')}: {e}")
 

@@ -165,8 +165,8 @@ def _body_is_radioworthy(body: str) -> Tuple[bool, str]:
     wc = len(words)
     if wc < 60:
         return False, f"Cuerpo demasiado corto ({wc} palabras), sugerido ≥80 palabras"
-    if wc > 150:
-        return False, f"Cuerpo demasiado largo ({wc} palabras), sugerido ≤110 palabras"
+    # La longitud por encima del máximo la decide el gate duro 'cuerpo_largo'
+    # (ver body_length_issue): así un mismo defecto no emite dos señales.
     # Verificar presencia de números (no ideales para locución)
     digits = re.findall(r'\d+', body)
     if len(digits) > 3:
@@ -235,6 +235,41 @@ def detect_language_issues(fields: Dict[str, str]) -> List[Tuple[str, str]]:
             muestra = ' '.join((value or '').split())[:80]
             found.append((field, f'{field} en idioma no español: "{muestra}"'))
     return found
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Gate duro de longitud del cuerpo (Item 3, 2026-12-08).
+# Un cuerpo por encima del límite de locución (≈45 s) no debe publicarse: QA
+# emite 'cuerpo_largo' con severity 'error' y el orquestador reintenta UNA vez
+# con la directiva reforzada (force_breve); si persiste, bloquea el draft con
+# motivo 'blocked_length'. Las categorías long-form listadas abajo SOLO registran
+# la alerta (warning) y se publican con log.
+# ─────────────────────────────────────────────────────────────────────────────
+HARD_BODY_WORD_LIMIT = 150
+
+# Categorías legítimamente extensas (long-form / entrevistas). Vacío por defecto:
+# TODO se mide. Agregá una categoría acá para exceptuarla sin tocar el pipeline.
+LONG_BODY_EXEMPT_CATEGORIES = frozenset()
+
+
+def body_word_count(text: str) -> int:
+    """Palabras del cuerpo. Cuenta tokens alfabéticos/numéricos (incluye acentos)."""
+    return len(re.findall(r'\w+', text or ''))
+
+
+def body_length_issue(body_text: str, categoria=None):
+    """(severity, mensaje) si el cuerpo supera HARD_BODY_WORD_LIMIT; None si no.
+
+    Categoría en LONG_BODY_EXEMPT_CATEGORIES → 'warning' (publicable con log);
+    en caso contrario 'error' (bloquea la publicación).
+    """
+    wc = body_word_count(body_text)
+    if wc > HARD_BODY_WORD_LIMIT:
+        msg = (f'Cuerpo de {wc} palabras supera el máximo de '
+               f'{HARD_BODY_WORD_LIMIT} para locución')
+        sev = 'warning' if (categoria or '') in LONG_BODY_EXEMPT_CATEGORIES else 'error'
+        return sev, msg
+    return None
 
 
 class QAConfig:
@@ -468,6 +503,13 @@ class QAAuditor:
             res.add_issue('idioma', 'error',
                 'Reescritura en idioma no español — ' + ' | '.join(m for _, m in lang))
 
+        # 7. Gate duro de longitud (Item 3, 2026-12-08): cuerpo > HARD_BODY_WORD_LIMIT
+        # → issue 'cuerpo_largo' (error = bloqueante; warning si la categoría es
+        # long-form exenta). El reintento force_breve lo dispara el orquestador.
+        bl = body_length_issue(body, article.get('categoria'))
+        if bl:
+            res.add_issue('cuerpo_largo', bl[0], bl[1])
+
         return res
 
     def audit_published_article(self, article: Dict) -> QAResult:
@@ -510,12 +552,15 @@ class QAAuditor:
 
         # Verificación de longitud del cuerpo
         if db_text:
-            words = re.findall(r'[\u4e00-\u9fff]+|[a-zA-Z]+', db_text)
-            wc = len(words)
+            wc = body_word_count(db_text)
             if wc < 60:
                 res.add_issue('text', 'warning', f'Cuerpo demasiado corto ({wc} palabras)')
-            elif wc > 150:
-                res.add_issue('text', 'warning', f'Cuerpo demasiado largo ({wc} palabras)')
+            # Gate duro (Item 3, 2026-12-08): publicado por encima del máximo queda
+            # marcado con error 'cuerpo_largo'. NO reparable por RepairLoop (el cuerpo
+            # está acoplado a audio/slide) — queda para decisión editorial manual.
+            bl = body_length_issue(db_text, article.get('categoria'))
+            if bl:
+                res.add_issue('cuerpo_largo', bl[0], bl[1])
 
         # Gate de idioma (Item 2, 2026-12-08): filas publicadas en inglés quedan
         # marcadas con error 'idioma'. NO reparable por RepairLoop (title/text están
