@@ -628,14 +628,20 @@ class SlideGeneratorAgent:
                             is_banner=is_banner, focus_hint=(focal_x, focal_y),
                             duration_ms=duration_ms,
                             advisor_advice=advice,
+                            # El índice de la foto define el sentido alternado:
+                            # slot par -> zoom in, slot impar -> zoom out.
+                            kb_slot=len(processed_images),
                         )
-                        if pan_zoom_cfg.get("mode") in ("zoom_in", "banner_pulse"):
+                        if pan_zoom_cfg.get("mode") in ("zoom_in", "zoom_out") or \
+                                str(pan_zoom_cfg.get("mode", "")).startswith("banner_"):
                             # el solver puede ajustar el foco para garantizar contención total
                             focal_x, focal_y = pan_zoom_cfg["focus_x"], pan_zoom_cfg["focus_y"]
                         enable_kb = pan_zoom_cfg.get("mode") != "static"
                         self.logger.info(
                             f"Ken Burns seguro [{method}]: mode={pan_zoom_cfg['mode']} "
-                            f"scale_end={pan_zoom_cfg['scale_end']} foco=({pan_zoom_cfg['focus_x']}%, "
+                            f"direccion={pan_zoom_cfg.get('kb_direction')} "
+                            f"scale={pan_zoom_cfg['scale_start']}->{pan_zoom_cfg['scale_end']} "
+                            f"foco=({pan_zoom_cfg['focus_x']}%, "
                             f"{pan_zoom_cfg['focus_y']}%) cajas={len(protected_boxes)} "
                             f"max_safe={pan_zoom_cfg['max_safe_scale']}"
                             + (f" advisor={advice.get('intent') if advice else 'off'}" if advice else "")
@@ -664,6 +670,11 @@ class SlideGeneratorAgent:
                 except Exception as e:
                     self.logger.warning(f"Error procesando imagen {i} para artículo {article_id}: {e}")
 
+            # Slot de alternancia Ken Burns: cuenta SOLO las fotos que realmente
+            # entran al slide (el filtro de arriba puede descartar URLs), así el
+            # sentido se alternar entre fotos consecutivas como se ve en pantalla.
+            kb_slot = len(processed_images)
+
             # Fallback seguro con desescalado a Full HD
             fallback_url = re.sub(r'-\d+x\d+(\.(?:webp|jpg|jpeg|png))(?:\?.*)?$', r'\1', image_url, flags=re.I)
             is_fallback_banner = any(k in image_url.lower() for k in ['banner', 'flyer', 'afiche', 'sorteo', 'promo'])
@@ -676,6 +687,7 @@ class SlideGeneratorAgent:
                 "enable_ken_burns": True,
                 "pan_zoom": build_pan_zoom_config(1280, 720, [], is_banner=is_fallback_banner,
                                                   focus_hint=(50.0, 48.0),
+                                                  kb_slot=kb_slot,
                                                   duration_ms=int(audio_duration * 1000) if audio_duration else None)
             })
 

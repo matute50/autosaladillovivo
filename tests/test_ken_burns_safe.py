@@ -163,12 +163,13 @@ class TestBuildPanZoomConfig:
         assert cfg["focus_x"] == 50.0 and cfg["focus_y"] == 50.0
         assert cfg["protected_boxes"] == []
 
-    def test_direct_banner_uses_pulse_mode_contain(self):
-        # Texto bien interno: el pulso seguro 1.03→1.06 se mantiene
+    def test_direct_banner_uses_single_movement_contain(self):
+        # Texto bien interno: UN solo movimiento 1.0→1.06 (ya no pulso ida-vuelta)
         cfg = build_pan_zoom_config(1280, 720, [{"x": 300, "y": 200, "w": 680, "h": 320, "type": "text"}],
                                     is_banner=True)
-        assert cfg["mode"] == "banner_pulse"
-        assert cfg["scale_start"] == pytest.approx(1.03)
+        assert cfg["mode"] == "banner_zoom_in"
+        assert cfg["kb_direction"] == "zoom_in"
+        assert cfg["scale_start"] == pytest.approx(1.0)
         assert cfg["scale_end"] == pytest.approx(1.06)
         assert cfg["fit"] == "contain"
 

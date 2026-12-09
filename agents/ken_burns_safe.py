@@ -135,6 +135,19 @@ def _solve_axis(size: float, window: float, intervals: Sequence[Tuple[float, flo
     return best_f, best_s, best_s >= MIN_SCALE_MEANINGFUL
 
 
+def direction_for_slot(slot: Optional[int]) -> str:
+    """Sentido del movimiento según la posición de la foto en la rotación.
+
+    Slot par -> zoom in (énfasis: cierra sobre el punto de atención).
+    Slot impar -> zoom out (revelación: abre del punto de atención al contexto).
+    Así cada imagen tiene UN solo movimiento y el sentido se alternar:
+    1º zoom in, 2º zoom out, 3º zoom in...
+    """
+    if slot is None:
+        return "zoom_in"
+    return "zoom_out" if int(slot) % 2 == 1 else "zoom_in"
+
+
 def compute_safe_ken_burns(image_w: int, image_h: int,
                            protected_boxes: List[Dict],
                            container_ratio: float = CONTAINER_RATIO,
@@ -142,13 +155,23 @@ def compute_safe_ken_burns(image_w: int, image_h: int,
                            focus_hint: Optional[Tuple[float, float]] = None,
                            min_scale: float = MIN_SCALE_MEANINGFUL,
                            scale_cap: Optional[float] = None,
-                           forbidden_flags: Optional[List[str]] = None) -> Dict:
-    """Safe-Zone Solver: reencuadre + escala máxima que NO recorta cajas protegidas."""
+                           forbidden_flags: Optional[List[str]] = None,
+                           direction: str = "zoom_in") -> Dict:
+    """Safe-Zone Solver: reencuadre + escala máxima que NO recorta cajas protegidas.
+
+    `direction` ("zoom_in" | "zoom_out") decide el SENTIDO del recorrido, no su
+    amplitud: la animación siempre corre dentro del intervalo [1, s_max] ya
+    verificado para el foco elegido. zoom_out simplemente lo recorre al revés
+    (arranca en s_max cerrado sobre el foco y abre hasta 1.0), por lo que invertir
+    el sentido NUNCA puede recortar rostros ni textos (ver visible_window()).
+    Si el recorrido pedido no es seguro, degrada: zoom_out -> zoom_in -> static.
+    """
     g = cover_geometry(image_w, image_h, container_ratio)
 
     if forbidden_flags:
         # §4.2 / §4.3: riesgo semántico o menores -> estático full frame honesto
         return _finalize(g, 0.5, 0.5, 1.0, 1.0, "static", protected_boxes, violations=[],
+                         direction="none",
                          reason=f"advisor_forbidden_{'_'.join(forbidden_flags)}")
 
     actual_desired = min(desired_scale, scale_cap) if scale_cap else desired_scale
@@ -157,9 +180,16 @@ def compute_safe_ken_burns(image_w: int, image_h: int,
     hx, hy = _clamp(hint_pct[0] / 100.0, 0.0, 1.0), _clamp(hint_pct[1] / 100.0, 0.0, 1.0)
 
     if not protected_boxes:
-        fx, fy, s_end = hx, hy, min(actual_desired, SCALE_CEIL)
-        mode = "zoom_in" if s_end > 1.0 else "static"
-        return _finalize(g, fx, fy, 1.0, s_end, mode, protected_boxes, violations=[])
+        fx, fy, s_peak = hx, hy, min(actual_desired, SCALE_CEIL)
+        if s_peak < min_scale:
+            # Recorrido apenas perceptible: animar no aporta nada y suma riesgo visual.
+            return _finalize(g, fx, fy, 1.0, 1.0, "static", protected_boxes,
+                             violations=[], direction="none",
+                             reason="recorrido_no_perceptible_estatica")
+        eff = direction if direction == "zoom_out" else "zoom_in"
+        start, end = (s_peak, 1.0) if eff == "zoom_out" else (1.0, s_peak)
+        return _finalize(g, fx, fy, start, end, eff, protected_boxes,
+                         violations=[], direction=eff)
 
     x_int = [(b["x"], b["x"] + b["w"]) for b in protected_boxes]
     y_int = [(b["y"], b["y"] + b["h"]) for b in protected_boxes]
@@ -171,13 +201,20 @@ def compute_safe_ken_burns(image_w: int, image_h: int,
     if not (feas_x and feas_y) or s_max < min_scale:
         # protección imposible en ninguna configuración animable: static
         violations = _violations_at(g, hx, hy, 1.0, protected_boxes)
-        return _finalize(g, hx, hy, 1.0, 1.0, "static", protected_boxes, violations)
+        return _finalize(g, hx, hy, 1.0, 1.0, "static", protected_boxes, violations,
+                         direction="none")
 
-    s_end = min(actual_desired, math.floor(s_max * 100.0) / 100.0)
-    if s_end <= 1.0:
+    s_peak = min(actual_desired, math.floor(s_max * 100.0) / 100.0)
+    if s_peak < min_scale:
+        # El techo seguro deja un recorrido apenas perceptible (< MIN_SCALE_MEANINGFUL):
+        # mejor imagen quieta que un zoom que nadie ve.
         return _finalize(g, fx, fy, 1.0, 1.0, "static", protected_boxes,
-                         _violations_at(g, fx, fy, 1.0, protected_boxes))
-    return _finalize(g, fx, fy, 1.0, s_end, "zoom_in", protected_boxes, [])
+                         _violations_at(g, fx, fy, 1.0, protected_boxes),
+                         direction="none", reason="recorrido_no_perceptible_estatica")
+
+    eff = direction if direction == "zoom_out" else "zoom_in"
+    start, end = (s_peak, 1.0) if eff == "zoom_out" else (1.0, s_peak)
+    return _finalize(g, fx, fy, start, end, eff, protected_boxes, [], direction=eff)
 
 
 def _violations_at(g, fx, fy, scale, boxes) -> List[int]:
@@ -193,8 +230,11 @@ def protected_boxes_enum(boxes):
     return boxes
 
 
-def _finalize(g, fx, fy, s_start, s_end, mode, boxes, violations, reason: Optional[str] = None) -> Dict:
-    L, T, R, B = visible_window(g, fx, fy, max(s_end, 1.0))
+def _finalize(g, fx, fy, s_start, s_end, mode, boxes, violations,
+              direction: str = "zoom_in", reason: Optional[str] = None) -> Dict:
+    # crop = encuadre más cerrado del recorrido (donde más se recorta), sea el
+    # inicio (zoom_out) o el final (zoom_in). Sirve para auditar la seguridad.
+    L, T, R, B = visible_window(g, fx, fy, max(s_start, s_end, 1.0))
     crop = {
         "left": round(max(0.0, L), 1),
         "top": round(max(0.0, T), 1),
@@ -203,6 +243,7 @@ def _finalize(g, fx, fy, s_start, s_end, mode, boxes, violations, reason: Option
     }
     res = {
         "mode": mode,
+        "kb_direction": direction if mode != "static" else "none",
         "scale_start": round(float(s_start), 3),
         "scale_end": round(float(s_end), 3),
         "focus_x": round(fx * 100.0, 1),
@@ -249,8 +290,15 @@ def build_pan_zoom_config(image_w: int, image_h: int,
                           focus_hint: Optional[Tuple[float, float]] = None,
                           desired_scale: Optional[float] = None,
                           duration_ms: Optional[int] = None,
-                          advisor_advice: Optional[Dict] = None) -> Dict:
-    """Ensamble final del bloque pan_zoom_config por foto (Regla 4 incluida)."""
+                          advisor_advice: Optional[Dict] = None,
+                          kb_slot: Optional[int] = None) -> Dict:
+    """Ensamble final del bloque pan_zoom_config por foto (Regla 4 incluida).
+
+    `kb_slot` es la posición de la foto en la rotación del slide. Decide el
+    SENTIDO del movimiento (par = zoom in, impar = zoom out) para que el sentido
+    se alternar entre fotos consecutivas. La amplitud y la seguridad las sigue
+    fijando el solver: invertir el sentido NO amplía ni desplaza el recorrido.
+    """
     boxes = protected_boxes or []
     advice = advisor_advice or {}
     scale_cap = advice.get("scale_cap")
@@ -260,6 +308,7 @@ def build_pan_zoom_config(image_w: int, image_h: int,
     if image_w < MIN_ANIM_W or image_h < MIN_ANIM_H:
         cfg = {
             "mode": "static",
+            "kb_direction": "none",
             "scale_start": 1.0, "scale_end": 1.0,
             "focus_x": 50.0, "focus_y": 50.0,
             "easing": EASING, "fit": "cover",
@@ -273,8 +322,9 @@ def build_pan_zoom_config(image_w: int, image_h: int,
             cfg["duration_ms"] = duration_ms
         return cfg
 
-    # Banner digital directo: contain + pulso seguro (Regla 2: las cajas de texto
-    # limitan el pico del pulso; si el texto toca los bordes, el banner queda fijo).
+    # Banner digital directo: contain + UN movimiento (1.0 -> pico seguro o
+    # pico seguro -> 1.0). Regla 2: las cajas de texto limitan el pico; si el
+    # texto toca los bordes, el banner queda fijo.
     if is_banner:
         safe_res = None
         if boxes and image_w >= MIN_ANIM_W and image_h >= MIN_ANIM_H:
@@ -284,16 +334,16 @@ def build_pan_zoom_config(image_w: int, image_h: int,
                 desired_scale=1.06, focus_hint=focus_hint,
                 scale_cap=scale_cap, forbidden_flags=forbidden
             )
-        s_end = min(1.06, safe_res["max_safe_scale"]) if safe_res else 1.06
-        s_start = min(1.03, s_end)
-        if s_end <= 1.015:
+        s_peak = min(1.06, safe_res["max_safe_scale"]) if safe_res else 1.06
+        if s_peak <= 1.015:
             cfg = {
                 "mode": "static",
+                "kb_direction": "none",
                 "scale_start": 1.0, "scale_end": 1.0,
                 "focus_x": 50.0, "focus_y": 50.0,
                 "easing": EASING, "fit": "contain",
                 "crop": {"left": 0, "top": 0, "width": image_w, "height": image_h},
-                "max_safe_scale": round(s_end, 3), "violations": [],
+                "max_safe_scale": round(s_peak, 3), "violations": [],
                 "protected_boxes": boxes,
                 "reason": ("banner_texto_proteccion_imposible_estatica"
                            if (safe_res and safe_res.get("mode") == "static")
@@ -305,15 +355,18 @@ def build_pan_zoom_config(image_w: int, image_h: int,
             return cfg
         fx, fy = (safe_res["focus_x"], safe_res["focus_y"]) if safe_res else (
             focus_hint if focus_hint else focus_from_boxes(boxes, image_w, image_h))
+        banner_dir = direction_for_slot(kb_slot)
+        b_start, b_end = (s_peak, 1.0) if banner_dir == "zoom_out" else (1.0, s_peak)
         cfg = {
-            "mode": "banner_pulse",
-            "scale_start": s_start, "scale_end": s_end,
+            "mode": f"banner_{banner_dir}",
+            "kb_direction": banner_dir,
+            "scale_start": b_start, "scale_end": b_end,
             "focus_x": round(fx, 1), "focus_y": round(fy, 1),
             "easing": EASING, "fit": "contain",
             "crop": {"left": 0, "top": 0, "width": image_w, "height": image_h},
-            "max_safe_scale": round(s_end, 3), "violations": [],
+            "max_safe_scale": round(s_peak, 3), "violations": [],
             "protected_boxes": boxes,
-            "reason": "banner_directo_contain_pulso",
+            "reason": f"banner_directo_contain_{banner_dir}",
         }
         if advice: cfg["advisor"] = advice
         if duration_ms is not None:
@@ -326,7 +379,8 @@ def build_pan_zoom_config(image_w: int, image_h: int,
     hint = focus_hint or focus_from_boxes(boxes, image_w, image_h)
     cfg = compute_safe_ken_burns(image_w, image_h, boxes,
                                  desired_scale=desired_scale, focus_hint=hint,
-                                 scale_cap=scale_cap, forbidden_flags=forbidden)
+                                 scale_cap=scale_cap, forbidden_flags=forbidden,
+                                 direction=direction_for_slot(kb_slot))
     if advice: cfg["advisor"] = advice
     cfg["reason"] = _reason(boxes, cfg)
     if duration_ms is not None:
@@ -337,12 +391,14 @@ def build_pan_zoom_config(image_w: int, image_h: int,
 def _reason(boxes, cfg) -> str:
     n_faces = sum(1 for b in boxes if b.get("type") == "face")
     n_text = sum(1 for b in boxes if b.get("type") == "text")
+    d = cfg.get("kb_direction") or "none"
+    amp = max(cfg["scale_start"], cfg["scale_end"])
     if cfg["mode"] == "static":
         return "proteccion_imposible_estatica"
     if n_faces == 1:
-        return f"persona_rostro_unico_zoom_in_seguro_{cfg['scale_end']}"
+        return f"persona_rostro_unico_{d}_seguro_{amp}"
     if n_faces > 1:
-        return f"personas_{n_faces}_rostros_zoom_in_union_seguro_{cfg['scale_end']}"
+        return f"personas_{n_faces}_rostros_{d}_union_seguro_{amp}"
     if n_text:
-        return f"texto_protegido_zoom_in_seguro_{cfg['scale_end']}"
-    return "saliencia_centro_zoom_in"
+        return f"texto_protegido_{d}_seguro_{amp}"
+    return f"saliencia_centro_{d}"

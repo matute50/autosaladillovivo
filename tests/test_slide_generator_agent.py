@@ -184,13 +184,19 @@ class SlideGeneratorAgentTests(unittest.TestCase):
             audio_duration=20.0
         )
         self.assertIn("--slide-photo-duration: 20.0s", html)
-        # Foto única: ciclo completo zoom in → pausa 2s → zoom out vía applySinglePhotoKenBurns
+        # Foto única: UN solo movimiento por pasada (zoom in O zoom out), sin pausa
+        # intermedia, calibrado a la duración completa del audio (Regla 1 + Regla 2).
         self.assertIn("activatePhoto", html)
         self.assertIn("applySinglePhotoKenBurns", html)
-        self.assertIn("kenBurnsSinglePhoto", html)
-        # La pausa de 2s es fija; el resto se reparte mitad zoom in / mitad zoom out
-        self.assertIn("var pauseMs = 2000;", html)
-        self.assertIn("kbSingleStyle", html)
+        self.assertIn("kenBurnsSinglePhotoIn", html)
+        self.assertIn("kenBurnsSinglePhotoOut", html)
+        # La pausa de 2s fue eliminada a pedido del usuario: ya no existe ida-y-vuelta
+        # con respiro dentro de la misma pasada.
+        self.assertNotIn("var pauseMs = 2000;", html)
+        self.assertIn("fillMode = 'infinite alternate'", html)
+        # kbSingleStyle (inyección inline heredada con el viejo ida-y-vuelta) ya no existe:
+        # la foto única se anima igual que la galería, vía applyKbToMainImg.
+        self.assertNotIn("kbSingleStyle", html)
 
     def test_timed_subtitles_correct_desfase(self):
         """Los timestamps deben escalar proporcionalmente para igualar body_dur real,

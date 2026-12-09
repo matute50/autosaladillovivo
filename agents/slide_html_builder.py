@@ -344,8 +344,6 @@ def build_slide_html(article_id: Union[int, str], title: str, text: str,
             --sv-sky:   #38bdf8;
             --sv-red:   #ff0000;
             --sv-white: #ffffff;
-            /* Factor de velocidad del efecto Ken Burns: 0.7 = ciclo suave por foto */
-            --kb-speed: 0.7;
         }
 
         * {
@@ -424,22 +422,39 @@ def build_slide_html(article_id: Union[int, str], title: str, text: str,
            el movimiento arranque cuando la foto es visible y no se agote antes (lo que
            dejaría imágenes fijas). Los keyframes están abajo. */
 
-        /* BANNERS / AFICHES */
+        /* BANNERS / AFICHES: UN solo movimiento (1.0 -> pico seguro, o pico seguro -> 1.0)
+           calibrado a la duración que el banner está en pantalla. La regla se emite
+           sólo si esta imagen banner tiene movimiento; banner estático queda fijo. */
+        {% for img in images %}
+        {% if img.is_banner and img.pan_zoom is defined and img.pan_zoom.mode is defined and img.pan_zoom.mode != 'static' %}
         .photo-slide.is-banner .photo-main {
             object-fit: contain !important;
-            -webkit-animation: kenBurnsBanner {% if images and images | length > 1 %}calc(var(--slide-photo-duration, 15s) * var(--kb-speed, 0.7)){% else %}var(--slide-audio-duration, 36s){% endif %} ease-in-out infinite alternate !important;
-            animation: kenBurnsBanner {% if images and images | length > 1 %}calc(var(--slide-photo-duration, 15s) * var(--kb-speed, 0.7)){% else %}var(--slide-audio-duration, 36s){% endif %} ease-in-out infinite alternate !important;
+            {% if img.pan_zoom.mode == 'banner_zoom_out' %}
+            -webkit-animation: kenBurnsBannerOut var(--slide-photo-duration, 15s) ease-in-out infinite alternate !important;
+            animation: kenBurnsBannerOut var(--slide-photo-duration, 15s) ease-in-out infinite alternate !important;
+            {% else %}
+            -webkit-animation: kenBurnsBannerIn var(--slide-photo-duration, 15s) ease-in-out infinite alternate !important;
+            animation: kenBurnsBannerIn var(--slide-photo-duration, 15s) ease-in-out infinite alternate !important;
+            {% endif %}
         }
+        {% endif %}
+        {% endfor %}
 
-        @-webkit-keyframes kenBurnsBanner {
+        @-webkit-keyframes kenBurnsBannerIn {
             0% { -webkit-transform: scale(var(--kb-scale-start, 1.0)); transform: scale(var(--kb-scale-start, 1.0)); }
-            50% { -webkit-transform: scale(var(--kb-scale-end, 1.06)); transform: scale(var(--kb-scale-end, 1.06)); }
-            100% { -webkit-transform: scale(var(--kb-scale-start, 1.0)); transform: scale(var(--kb-scale-start, 1.0)); }
+            100% { -webkit-transform: scale(var(--kb-scale-end, 1.06)); transform: scale(var(--kb-scale-end, 1.06)); }
         }
-        @keyframes kenBurnsBanner {
+        @keyframes kenBurnsBannerIn {
             0% { -webkit-transform: scale(var(--kb-scale-start, 1.0)); transform: scale(var(--kb-scale-start, 1.0)); }
-            50% { -webkit-transform: scale(var(--kb-scale-end, 1.06)); transform: scale(var(--kb-scale-end, 1.06)); }
-            100% { -webkit-transform: scale(var(--kb-scale-start, 1.0)); transform: scale(var(--kb-scale-start, 1.0)); }
+            100% { -webkit-transform: scale(var(--kb-scale-end, 1.06)); transform: scale(var(--kb-scale-end, 1.06)); }
+        }
+        @-webkit-keyframes kenBurnsBannerOut {
+            0% { -webkit-transform: scale(var(--kb-scale-start, 1.06)); transform: scale(var(--kb-scale-start, 1.06)); }
+            100% { -webkit-transform: scale(var(--kb-scale-end, 1.0)); transform: scale(var(--kb-scale-end, 1.0)); }
+        }
+        @keyframes kenBurnsBannerOut {
+            0% { -webkit-transform: scale(var(--kb-scale-start, 1.06)); transform: scale(var(--kb-scale-start, 1.06)); }
+            100% { -webkit-transform: scale(var(--kb-scale-end, 1.0)); transform: scale(var(--kb-scale-end, 1.0)); }
         }
 
         /* Ken Burns unidireccional con escala máxima SAFE (Safe-Zone Solver):
@@ -461,19 +476,45 @@ def build_slide_html(article_id: Union[int, str], title: str, text: str,
             100% { -webkit-transform: scale(1.0); transform: scale(1.0); }
         }
 
-        /* FOTO ÚNICA: ciclo completo zoom in → pausa 2s → zoom out. Los porcentajes de parada
-           se recalculan en JS según la duración real del audio (applySinglePhotoKenBurns). */
-        @-webkit-keyframes kenBurnsSinglePhoto {
+        /* FOTO ÚNICA: UN solo movimiento por pasada (zoom in O zoom out), calibrado a la
+           duración completa del audio. JS (applySinglePhotoKenBurns) elige el sentido y lo
+           alterna en cada vuelta con 'alternate', así NUNCA hay ida-y-vuelta dentro de la
+           misma pasada ni pausa intermedia. */
+        @-webkit-keyframes kenBurnsSinglePhotoIn {
             0% { -webkit-transform: scale(1.0); transform: scale(1.0); }
-            40% { -webkit-transform: scale(var(--kb-scale-end, 1.18)); transform: scale(var(--kb-scale-end, 1.18)); }
-            55% { -webkit-transform: scale(var(--kb-scale-end, 1.18)); transform: scale(var(--kb-scale-end, 1.18)); }
+            100% { -webkit-transform: scale(var(--kb-scale-end, 1.18)); transform: scale(var(--kb-scale-end, 1.18)); }
+        }
+        @keyframes kenBurnsSinglePhotoIn {
+            0% { -webkit-transform: scale(1.0); transform: scale(1.0); }
+            100% { -webkit-transform: scale(var(--kb-scale-end, 1.18)); transform: scale(var(--kb-scale-end, 1.18)); }
+        }
+        @-webkit-keyframes kenBurnsSinglePhotoOut {
+            0% { -webkit-transform: scale(var(--kb-scale-start, 1.18)); transform: scale(var(--kb-scale-start, 1.18)); }
             100% { -webkit-transform: scale(1.0); transform: scale(1.0); }
         }
-        @keyframes kenBurnsSinglePhoto {
-            0% { -webkit-transform: scale(1.0); transform: scale(1.0); }
-            40% { -webkit-transform: scale(var(--kb-scale-end, 1.18)); transform: scale(var(--kb-scale-end, 1.18)); }
-            55% { -webkit-transform: scale(var(--kb-scale-end, 1.18)); transform: scale(var(--kb-scale-end, 1.18)); }
+        @keyframes kenBurnsSinglePhotoOut {
+            0% { -webkit-transform: scale(var(--kb-scale-start, 1.18)); transform: scale(var(--kb-scale-start, 1.18)); }
             100% { -webkit-transform: scale(1.0); transform: scale(1.0); }
+        }
+
+        /* Accesibilidad: si el usuario pide menos movimiento, el slide queda fijo
+           (WCAG 2.3.3 — sin animación automática). */
+        @media (prefers-reduced-motion: reduce) {
+            .photo-main,
+            .photo-backdrop,
+            .subtitle-single-line .word {
+                animation: none !important;
+                -webkit-animation: none !important;
+                transition: none !important;
+                transform: none !important;
+            }
+        }
+
+        /* Banner con protección imposible (texto al borde) o baja resolución:
+           la foto queda FIJA, sin animación automática alguna. */
+        .photo-slide.kb-static .photo-main {
+            animation: none !important;
+            -webkit-animation: none !important;
         }
 
         /* Gradiente cinemático inferior para lectura perfecta sin tapar la foto */
@@ -585,7 +626,7 @@ def build_slide_html(article_id: Union[int, str], title: str, text: str,
 <body>
     <div class="fullscreen-container" id="slideshowContainer">
         {% for img in images %}
-        <div class="photo-slide {% if loop.first %}active{% endif %} {% if img.is_banner %}is-banner{% endif %}">
+        <div class="photo-slide {% if loop.first %}active{% endif %} {% if img.is_banner %}is-banner{% endif %}{% if img.pan_zoom is defined and img.pan_zoom.mode is defined and img.pan_zoom.mode == 'static' %} kb-static{% endif %}">
             <div class="photo-backdrop" style="background-image: url('{{ img.url if img.url is defined else img }}');"></div>
             <img src="{{ img.url if img.url is defined else img }}" alt="" class="photo-main"
                  style="transform-origin: {{ img.pan_zoom.focus_x if img.pan_zoom is defined and img.pan_zoom.focus_x is defined else (img.focal_x if img.focal_x is defined else 50) }}% {{ img.pan_zoom.focus_y if img.pan_zoom is defined and img.pan_zoom.focus_y is defined else (img.focal_y if img.focal_y is defined else 45) }}%; object-position: {{ img.pan_zoom.focus_x if img.pan_zoom is defined and img.pan_zoom.focus_x is defined else (img.focal_x if img.focal_x is defined else 50) }}% {{ img.pan_zoom.focus_y if img.pan_zoom is defined and img.pan_zoom.focus_y is defined else (img.focal_y if img.focal_y is defined else 45) }}%;{% if img.pan_zoom is defined %} --kb-scale-end: {{ img.pan_zoom.scale_end }}; --kb-scale-start: {{ img.pan_zoom.scale_start }}; --kb-easing: {{ img.pan_zoom.easing }}; --kb-mode: {{ img.pan_zoom.mode }};{% endif %}"
@@ -636,11 +677,16 @@ def build_slide_html(article_id: Union[int, str], title: str, text: str,
             rotationOrder.push(0); // volver a la imagen principal al final
             var nextRotationIndex = 1; // ya estamos en el índice 0, siguiente avance = 1
             var segmentCount = slides.length + 1;
-            // Con varias fotos el tiempo por segmento = total / (N+1). Con UNA sola foto el
-            // ciclo de Ken Burns (zoom in → pausa → zoom out) usa la duración completa del audio.
+            // Con varias fotos el tiempo por segmento = total / (N+1) (el segmento extra final
+            // vuelve a la imagen principal). Con UNA sola foto el movimiento usa la duración
+            // completa del audio. UN solo movimiento por segmento: zoom in O zoom out.
             var photoDurMs = Math.round(((slides.length > 1 ? baseDuration / segmentCount : baseDuration)) * 1000);
             var lastPhotoTick = performance.now();
-            var singlePhotoTimer = null; // timer de la segunda fase (zoom out) en foto única
+            var singlePhotoTimer = null; // (foto única) no se usa: no hay pausa intermedia
+            // Duración aplicada a la última animación Ken Burns: sirve para recalibrar el
+            // timing sin reiniciar el recorrido cuando llega la duración real del audio.
+            var lastKbDurMs = 0;
+            var singlePhotoPass = 0; // nº de pasada en foto única (para el log de alternancia)
 
             // Si corre dentro del iframe de VideoSection, espera a que termine la animación NOTICIAS.
             // Si corre en pestaña directa o standalone, arranca de inmediato con autoplay.
@@ -738,24 +784,26 @@ def build_slide_html(article_id: Union[int, str], title: str, text: str,
                     // SegmentCount = N fotos + 1 segmento extra para volver a la principal al final
                     var perSegment = Math.round((activeDuration / segmentCount) * 10) / 10;
                     document.documentElement.style.setProperty('--slide-photo-duration', perSegment + 's');
-                    // Sin --kb-speed: cada foto tiene un solo movimiento (zoom in o zoom out)
-                    // durante todo su segmento, calibrado por duración real.
+                    // Sin factor de velocidad fijo: cada foto tiene UN solo movimiento
+                    // (zoom in o zoom out) durante todo su segmento, calibrado a la duración
+                    // real del segmento (segDurMs en activatePhoto).
                     photoDurMs = Math.round(perSegment * 1000);
                     if (photoDurMs < 500) photoDurMs = 500;
 
                     // Si la duración por segmento cambió de verdad (llega la duración real del
-                    // padre), re-aplicar la animación Ken Burns de la foto activa con el nuevo
-                    // timing. Se compara contra el valor previo para NO reiniciar la animación
-                    // en cada AUDIO_TIME_UPDATE (~250ms) con la misma duración.
-                    if (typeof activatePhoto === 'function' && prevPhotoDurMs !== photoDurMs) {
-                        activatePhoto(currentPhotoIndex);
+                    // padre), RECALIBRAR el timing de la animación en curso sin reiniciar el
+                    // recorrido (cambiar sólo animation-duration conserva el progreso del zoom).
+                    // Se exige un umbral mínimo (200 ms) para NO tocar la animación en cada
+                    // AUDIO_TIME_UPDATE (~250 ms) que reporta la misma duración.
+                    if (prevPhotoDurMs > 0 && photoDurMs !== lastKbDurMs && Math.abs(photoDurMs - prevPhotoDurMs) >= 200) {
+                        recalibrateKenBurnsDuration();
                     }
                 } else {
                     document.documentElement.style.setProperty('--slide-photo-duration', activeDuration + 's');
-                    // Foto única: la animación usa la duración completa del audio.
+                    // Foto única: el movimiento usa la duración completa del audio.
                     photoDurMs = Math.round(activeDuration * 1000);
-                    if (typeof activatePhoto === 'function' && prevPhotoDurMs !== photoDurMs) {
-                        activatePhoto(currentPhotoIndex);
+                    if (prevPhotoDurMs > 0 && photoDurMs !== lastKbDurMs && Math.abs(photoDurMs - prevPhotoDurMs) >= 200) {
+                        recalibrateKenBurnsDuration();
                     }
                 }
             }
@@ -765,94 +813,98 @@ def build_slide_html(article_id: Union[int, str], title: str, text: str,
                 renderLine(0);
             }
 
-            // Aplica la clase 'active' y la animación Ken Burns INLINE únicamente a la foto
-            // indicada. Es clave reiniciar vía reflow (animation:none + offsetHeight) para que
-            // el movimiento arranque en el momento de activarse y no se agote antes: si la
-            // animación estuviera en CSS estática, todas las fotos la arrancarían al cargar
-            // el documento y, al llegar la rotación, ya estarían sin movimiento (imágenes fijas).
-            function activatePhoto(idx) {
+            // UN solo movimiento por imagen: zoom in O zoom out (nunca ida-y-vuelta).
+            //   · El SENTIDO lo decidió el Safe-Zone Solver según el slot de la foto
+            //     (par = zoom in, impar = zoom out) y llega en --kb-mode.
+            //   · La VELOCIDAD la fija la duración que la foto está en pantalla: la
+            //     animación dura exactamente ese segmento (segDurMs), sin factor fijo.
+            // Se aplica INLINE vía JS sólo a la foto ACTIVA y en el instante de activarse,
+            // para que el movimiento arranque cuando la foto es visible y no se agote antes.
+            function pickKbAnimation(kbMode, idx) {
+                if (kbMode === 'zoom_out' || kbMode === 'banner_zoom_out') return 'kenBurnsZoomOut';
+                if (kbMode === 'zoom_in' || kbMode === 'banner_zoom_in') return 'kenBurnsZoomIn';
+                // Slide viejo sin --kb-mode: alternancia estética par/impar como respaldo.
+                return (idx % 2 === 0) ? 'kenBurnsZoomIn' : 'kenBurnsZoomOut';
+            }
+
+            function applyKbToMainImg(mainImg, kbName, kbDurMs, fillMode) {
+                var kbEasing = (getComputedStyle(mainImg).getPropertyValue('--kb-easing')
+                    || 'cubic-bezier(0.25, 0.1, 0.25, 1.0)').trim();
+                var kbDur = (kbDurMs / 1000) + 's';
+                var kbSpec = kbName + ' ' + kbDur + ' ' + kbEasing + ' ' + fillMode;
+                mainImg.style.animation = kbSpec;
+                mainImg.style.webkitAnimation = kbSpec;
+                mainImg.dataset.kbName = kbName;
+                lastKbDurMs = kbDurMs;
+            }
+
+            // La duración real del audio suele llegar después de arrancar: se ajusta sólo
+            // animation-duration, así el zoom en curso continúa con la velocidad nueva.
+            function recalibrateKenBurnsDuration() {
+                if (!slides || slides.length === 0) return;
+                var mainImg = slides[currentPhotoIndex] && slides[currentPhotoIndex].querySelector('.photo-main');
+                if (!mainImg || !mainImg.dataset || !mainImg.dataset.kbName) return;
+                mainImg.style.animationDuration = (photoDurMs / 1000) + 's';
+                mainImg.style.webkitAnimationDuration = (photoDurMs / 1000) + 's';
+                lastKbDurMs = photoDurMs;
+            }
+
+            function activatePhoto(idx, isClosingSegment) {
                 for (var _a = 0; _a < slides.length; _a++) {
                     if (_a !== idx) slides[_a].classList.remove('active');
                 }
                 slides[idx].classList.add('active');
                 var mainImg = slides[idx].querySelector('.photo-main');
-                if (mainImg) {
-                    if (slides.length === 1) {
-                        applySinglePhotoKenBurns(mainImg);
-                        return;
-                    }
-                    var csPhoto = getComputedStyle(mainImg);
-                    var kbMode = (csPhoto.getPropertyValue('--kb-mode') || '').trim();
-                    var kbEasing = (csPhoto.getPropertyValue('--kb-easing') || 'cubic-bezier(0.25, 0.1, 0.25, 1.0)').trim();
-                    if (kbMode === 'static') {
-                        // Regla 4 / protección imposible: imagen completamente fija
-                        mainImg.style.animation = 'none';
-                        mainImg.style.webkitAnimation = 'none';
-                        return;
-                    }
-                    // Regla 1: con rostros el solver fija mode=zoom_in (nunca zoom_out).
-                    // Sin cajas protegidas se conserva la alternancia estética par/impar.
-                    var kbName;
-                    if (kbMode === 'zoom_in' || kbMode === 'banner_pulse') {
-                        kbName = 'kenBurnsZoomIn';
-                    } else {
-                        kbName = (idx % 2 === 0) ? 'kenBurnsZoomIn' : 'kenBurnsZoomOut';
-                    }
-                    var kbDur = (photoDurMs / 1000) + 's';
+                if (!mainImg) return;
+                if (slides.length === 1) {
+                    applySinglePhotoKenBurns(mainImg);
+                    return;
+                }
+                var csPhoto = getComputedStyle(mainImg);
+                var kbMode = (csPhoto.getPropertyValue('--kb-mode') || '').trim();
+                if (kbMode === 'static') {
+                    // Regla 4 / protección imposible: imagen completamente fija
                     mainImg.style.animation = 'none';
                     mainImg.style.webkitAnimation = 'none';
-                    void mainImg.offsetHeight; // forzar reflow para reiniciar la animación
-                    mainImg.style.animation = kbName + ' ' + kbDur + ' ' + kbEasing + ' forwards';
-                    mainImg.style.webkitAnimation = kbName + ' ' + kbDur + ' ' + kbEasing + ' forwards';
+                    delete mainImg.dataset.kbName;
+                    return;
                 }
+                var kbName = pickKbAnimation(kbMode, idx);
+                // Segmento de cierre de la imagen principal (el slide arranca y termina en
+                // ella): dura el doble, y la animación se calibra a ese tiempo doble.
+                var segDurMs = isClosingSegment ? photoDurMs * 2 : photoDurMs;
+                mainImg.style.animation = 'none';
+                mainImg.style.webkitAnimation = 'none';
+                void mainImg.offsetHeight; // forzar reflow para reiniciar la animación
+                var fillMode = 'forwards'; // una sola pasada por segmento: sin bucle ida-y-vuelta
+                applyKbToMainImg(mainImg, kbName, segDurMs, fillMode);
             }
 
-            // FOTO ÚNICA: zoom in hacia el centro de atención → pausa de 2s → zoom out hasta
-            // la posición original. Los porcentajes de parada del keyframe kenBurnsSinglePhoto
-            // se recalculan según la duración real (photoDurMs) para que la pausa dure SIEMPRE
-            // 2000ms y el zoom in/out se repartan el tiempo restante a partes iguales.
+            // FOTO ÚNICA: UN solo movimiento por pasada (zoom in O zoom out), sin pausa
+            // intermedia, con la duración completa del audio. 'alternate' invierte el sentido
+            // en cada pasada: si la pasada 1 es zoom in, la pasada 2 es zoom out.
             function applySinglePhotoKenBurns(mainImg) {
-                // --kb-mode/--kb-scale-end vienen del Safe-Zone Solver (pan_zoom_config).
-                // static = imagen fija (baja resolución o protección imposible).
                 var csImg = getComputedStyle(mainImg);
                 var kbMode = (csImg.getPropertyValue('--kb-mode') || 'zoom_in').trim();
                 if (kbMode === 'static') {
                     mainImg.style.animation = 'none';
                     mainImg.style.webkitAnimation = 'none';
+                    delete mainImg.dataset.kbName;
                     return;
                 }
-                var sEnd = parseFloat(csImg.getPropertyValue('--kb-scale-end'));
-                if (!sEnd || sEnd <= 1.0) sEnd = 1.18;
-                var kbEasing = (csImg.getPropertyValue('--kb-easing') || 'cubic-bezier(0.25, 0.1, 0.25, 1.0)').trim();
-                var totalMs = Math.max(photoDurMs, 3000); // piso para no romper con audios cortos
-                var pauseMs = 2000;
-                var moveMs = (totalMs - pauseMs) / 2;
-                if (moveMs < 300) moveMs = 300;
-                var pctPause = (pauseMs / totalMs) * 100;
-                var pctMove = (100 - pctPause) / 2;
-                var st = document.getElementById('kbSingleStyle');
-                if (!st) {
-                    st = document.createElement('style');
-                    st.id = 'kbSingleStyle';
-                    document.head.appendChild(st);
+                var kbName;
+                if (kbMode === 'zoom_out' || kbMode === 'banner_zoom_out') {
+                    kbName = 'kenBurnsSinglePhotoOut';
+                } else {
+                    kbName = 'kenBurnsSinglePhotoIn';
                 }
-                st.textContent = '@-webkit-keyframes kenBurnsSinglePhoto {'
-                    + '0%{-webkit-transform:scale(1.0);transform:scale(1.0);}'
-                    + pctMove + '%{-webkit-transform:scale(' + sEnd + ');transform:scale(' + sEnd + ');}'
-                    + (pctMove + pctPause) + '%{-webkit-transform:scale(' + sEnd + ');transform:scale(' + sEnd + ');}'
-                    + '100%{-webkit-transform:scale(1.0);transform:scale(1.0);}'
-                    + '}'
-                    + '@keyframes kenBurnsSinglePhoto {'
-                    + '0%{-webkit-transform:scale(1.0);transform:scale(1.0);}'
-                    + pctMove + '%{-webkit-transform:scale(' + sEnd + ');transform:scale(' + sEnd + ');}'
-                    + (pctMove + pctPause) + '%{-webkit-transform:scale(' + sEnd + ');transform:scale(' + sEnd + ');}'
-                    + '100%{-webkit-transform:scale(1.0);transform:scale(1.0);}'
-                    + '}';
+                var fillMode = 'infinite alternate';
+                var kbDurMs = Math.max(photoDurMs, 3000);
+                singlePhotoPass++;
                 mainImg.style.animation = 'none';
                 mainImg.style.webkitAnimation = 'none';
                 void mainImg.offsetHeight;
-                mainImg.style.animation = 'kenBurnsSinglePhoto ' + (totalMs / 1000) + 's ' + kbEasing + ' forwards';
-                mainImg.style.webkitAnimation = 'kenBurnsSinglePhoto ' + (totalMs / 1000) + 's ' + kbEasing + ' forwards';
+                applyKbToMainImg(mainImg, kbName, kbDurMs, fillMode);
             }
 
             // Auto-iniciar rotación de fotos: tick persistente de 100ms que recorre el orden
@@ -870,11 +922,15 @@ def build_slide_html(article_id: Union[int, str], title: str, text: str,
             if (slides && slides.length > 1) {
                 slideInterval = setInterval(function() {
                     var now = performance.now();
-                    if (now - lastPhotoTick >= photoDurMs) {
+                    // Segmento de cierre (último del orden, la principal otra vez): dura el
+                    // doble, así su animación tiene tiempo completo para el mismo recorrido.
+                    var isClosingNext = (nextRotationIndex === rotationOrder.length - 1);
+                    var waitMs = isClosingNext ? photoDurMs * 2 : photoDurMs;
+                    if (now - lastPhotoTick >= waitMs) {
                         if (nextRotationIndex < rotationOrder.length) {
                             // Activar la siguiente según rotationOrder (aplica active + animación)
                             currentPhotoIndex = rotationOrder[nextRotationIndex];
-                            activatePhoto(currentPhotoIndex);
+                            activatePhoto(currentPhotoIndex, isClosingNext);
                             nextRotationIndex++;
                             lastPhotoTick = now;
                         } else {
@@ -944,6 +1000,7 @@ def build_slide_html(article_id: Union[int, str], title: str, text: str,
             text=text,
             audio_url=audio_url or "",
             images=images or [],
+            slide_is_gallery=bool(images) and len(images) > 1,
             audio_duration=audio_duration,
             photo_duration=photo_duration,
             visuals=visuals,
