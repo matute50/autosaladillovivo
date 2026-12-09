@@ -550,6 +550,8 @@ class OrchestratorAgent:
                     for err_art in final_qa_report.get('error_articles', []):
                         logger.error(f"  [QA-Final ERROR] ID={err_art['article_id']} título={err_art['title'][:50]}: "
                                      f"{[i['message'] for i in err_art['issues']]}")
+                    # ── QA-Repair (Mejora 1, 2026-12-08) ── ver _post_qa_repair ──
+                    self._post_qa_repair(final_qa_report, sa_check)
 
                 # ── Verificación de imágenes duplicadas en TODOS los publicados ──
                 try:
@@ -608,6 +610,38 @@ class OrchestratorAgent:
         logger.info(f"🎉 Ciclo completado con éxito en {cycle_report['duration_seconds']:.1f} segundos.")
         save_article_state(DATA_DIR, article_state, processed_articles=modified_list, duplicate_articles=duplicate_articles, status='published')
         return True
+
+    def _post_qa_repair(self, final_qa_report, storage):
+        """(Mejora 1, 2026-12-08) Auto-reparación post-QA-Final.
+
+        Audio -> slide (galería completa + cola de 1 s) -> gancho validado ->
+        imagen vía candidatos QA. Tope por artículo (ledger) y por ciclo.
+        Desactivable con QA_REPAIR_ENABLED=0. Necrológicas: excluidas (Item 6).
+        Un fallo del bucle JAMÁS rompe el ciclo del pipeline.
+        """
+        try:
+            if final_qa_report.get('errors', 0) <= 0:
+                return
+            from .repair_agent import RepairLoop, RepairLedger
+            # Loop nuevo por llamado: el ledger lee data/repair_attempts.json
+            # fresco en cada ciclo y así nunca sub-cuenta intentos.
+            repair_loop = RepairLoop(
+                storage=storage,
+                audio=self.audio_agent,
+                slide=self.slide_agent,
+                rewriter=self.rewriter_agent,
+                qa=self.qa,
+                ledger=RepairLedger(os.path.join(DATA_DIR, 'repair_attempts.json')),
+            )
+            repair_summary = repair_loop.run(final_qa_report.get('error_articles', []))
+            final_qa_report['repair'] = repair_summary
+            logger.info(f"  [QA-Repair] intentados={repair_summary['attempted']}, "
+                        f"reparados={repair_summary['repaired']}, "
+                        f"sigue_error={repair_summary['still_error']}, "
+                        f"omitidos_necro={repair_summary['skipped_necro']}, "
+                        f"omitidos_max={repair_summary['skipped_max']}")
+        except Exception as e:
+            logger.warning(f"[QA-Repair] Excepción en el bucle de reparación: {e}")
 
     def start_scheduler(self):
         """Inicia el ciclo automático en un hilo en segundo plano."""
