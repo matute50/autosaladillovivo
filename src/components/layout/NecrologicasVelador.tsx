@@ -10,6 +10,7 @@ import {
   ordenarParaRotacion,
   siguienteIndice,
 } from '@/lib/necrologicasRotation';
+import { veladorSrc } from '@/lib/veladorAsset';
 
 /**
  * Tarjeta "Velador" de la columna derecha: vela animada + nombre de los fallecidos
@@ -42,11 +43,18 @@ export default function NecrologicasVelador() {
       aria-label="Necrológicas"
       className="w-full rounded-lg bg-black text-white border border-neutral-900 overflow-hidden"
     >
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src="/assets/necrologicas/vela.gif"
-        alt=""
+      {/* Vela animada en MP4 (fix perf H1: reemplaza al vela.gif de 3.83 MB).
+          autoplay+loop: decoración muda; preload auto: son ~95 KB. aria-hidden
+          porque es adorno: el contenido real son los nombres que rotan abajo. */}
+      <video
+        src={veladorSrc()}
         className="w-full h-auto"
+        autoPlay
+        muted
+        loop
+        playsInline
+        preload="auto"
+        aria-hidden="true"
       />
       <div className="p-4">
         <AnimatePresence mode="wait">
