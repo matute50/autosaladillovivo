@@ -41,22 +41,38 @@ Panel local de **solo lectura** para mirar el sistema sin tocar nada: estado glo
 (Vigía + servicios), ciclo del pipeline, cron de las últimas 24 h, cuotas Gemini TTS,
 reportes del 9B y cola del 9B. No ejecuta jobs ni publica: para accionar se usa el CLI.
 
-- Código: `scripts/panel_estado.py` (server), `utils/panel_facts.py` (datos), `utils/panel_view.py` (HTML). Solo stdlib.
-- Abrir: `http://localhost:8090` (el 8080 lo usa `llama-server`). Auto-refresco cada 30 s.
-- JSON puro: `http://localhost:8090/api/state`
+- Código: `scripts/panel_estado.py` (server), `utils/panel_facts.py` (datos), `utils/panel_view.py` (HTML), `utils/panel_net.py` (hosts). Solo stdlib.
+- Por defecto escucha en **dos** interfaces del mismo puerto: `127.0.0.1` (el propio PC) y la **IP ZeroTier** de la red propia (descubierta con `ip -j -4 addr show`). Abrir: `http://localhost:8090` en el PC. Auto-refresco cada 30 s.
+- JSON puro: `http://127.0.0.1:8090/api/state`
 
 ```bash
 # Correr como servicio (arranca con el usuario, sobrevive al reinicio)
 systemctl --user {start,stop,restart,status} panel-estado
 journalctl --user -u panel-estado -f
 
-# Correr a mano
+# Correr a mano (loopback + ZeroTier)
 .venv/bin/python scripts/panel_estado.py --port 8090
 
-# Verlo desde el celular (misma red): escucha en todas las interfaces
+# Escape manual: escuchar en 0.0.0.0 (cubre WiFi de casa y ZeroTier)
 .venv/bin/python scripts/panel_estado.py --port 8090 --lan
-# -> http://IP-del-PC:8090  (dejar el firewall/puerto cerrado si no lo necesitás)
 ```
+
+### Abrir el panel desde cualquier red, solo para vos (ZeroTier)
+
+El panel escucha en la IP ZeroTier de la red `saladillo vivo` (ej. `10.174.202.145`), así
+que desde cualquier red del mundo (café, trabajo, 4G) se abre con `http://10.174.202.145:8090`,
+siempre que el dispositivo esté dentro de esa red ZeroTier. El tráfico ZeroTier va cifrado.
+
+Para verlo desde el celular u otro dispositivo propio:
+
+1. Instalar la app **ZeroTier** (gratis) y **unirse** a la red `saladillo vivo`.
+2. **Autorizar el dispositivo en <https://my.zerotier.com>** (la red está en modo `PRIVATE`):
+   sin esa marca el tráfico entre el dispositivo y el PC no fluye. Límite del plan gratuito: 10 dispositivos.
+3. Abrir `http://10.174.202.145:8090`.
+
+Si el panel no contesta por ZeroTier: `ip -4 addr | grep zt` (¿tiene IP?) y
+`journalctl --user -u panel-estado` (¿arrancó?). El reintento automático suma la escucha cada
+60 s si ZeroTier se levantó después del arranque.
 
 Reportes servidos por `GET /reports/<nombre>`: solo los que empiezan con
 `parte-`, `incidentes-`, `auditoria-nombres-`, `diagnostico-` o `cola-` y terminan en `.md`/`.txt`.
