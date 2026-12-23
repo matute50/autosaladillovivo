@@ -18,7 +18,14 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.panel_estado import PanelState, make_server, main  # noqa: E402
+from scripts import panel_estado  # noqa: E402
+from scripts.panel_estado import (  # noqa: E402
+    PanelServers,
+    PanelState,
+    hosts_a_escuchar,
+    main,
+    make_server,
+)
 
 
 class Provider:
@@ -112,6 +119,76 @@ def test_cache_ttl_no_relee_el_mundo(servidor):
 
 
 def test_puerto_en_uso_no_rompe():
+    bloqueo = socket.socket()
+    bloqueo.bind(("127.0.0.1", 0))
+    bloqueo.listen(1)
+    puerto = bloqueo.getsockname()[1]
+    try:
+        assert main(["--port", str(puerto)]) == 1
+    finally:
+        bloqueo.close()
+
+
+def puerto_libre() -> int:
+    """Reserva un puerto efímero y lo suelta: los tests nunca pisan el 8090 real."""
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    puerto = s.getsockname()[1]
+    s.close()
+    return puerto
+
+
+def test_dos_listeners_mismo_puerto(tmp_path):
+    """127.0.0.2 es el stand-in determinista de la IP ZeroTier: mismo puerto, otro host."""
+    reportes = tmp_path / "reports"
+    reportes.mkdir()
+    puerto = puerto_libre()
+    srv = PanelServers(puerto, PanelState(Provider(ESTADO)), reports_dir=reportes)
+    srv.abrir(["127.0.0.1", "127.0.0.2"])
+    hilo = threading.Thread(target=srv.servir, daemon=True)
+    hilo.start()
+    try:
+        assert srv.bound == ["127.0.0.1", "127.0.0.2"]
+        assert srv.failed == []
+        for host in ("127.0.0.1", "127.0.0.2"):
+            with urlopen(f"http://{host}:{puerto}/") as res:
+                assert res.status == 200
+                assert "Cabina de mando" in res.read().decode("utf-8")
+    finally:
+        srv.cerrar()
+
+
+def test_bound_parcial_no_tumba_el_panel(tmp_path):
+    """La dirección inválida queda en `failed` (EINVAL/EADDRNOTAVAIL); el panel sigue."""
+    reportes = tmp_path / "reports"
+    reportes.mkdir()
+    puerto = puerto_libre()
+    srv = PanelServers(puerto, PanelState(Provider(ESTADO)), reports_dir=reportes)
+    srv.abrir(["127.0.0.1", "240.0.0.1"])
+    assert srv.bound == ["127.0.0.1"]
+    assert len(srv.failed) == 1
+    hilo = threading.Thread(target=srv.servir, daemon=True)
+    hilo.start()
+    try:
+        with urlopen(f"http://127.0.0.1:{puerto}/") as res:
+            assert res.status == 200
+    finally:
+        srv.cerrar()
+
+
+def test_wildcard_no_duplica_listeners(tmp_path):
+    reportes = tmp_path / "reports"
+    reportes.mkdir()
+    srv = PanelServers(puerto_libre(), PanelState(Provider(ESTADO)), reports_dir=reportes)
+    srv.abrir(hosts_a_escuchar(True, ["10.174.202.145"]))
+    try:
+        assert srv.bound == ["0.0.0.0"]
+    finally:
+        srv.cerrar()
+
+
+def test_main_sin_zerotier_sigue_devolviendo_1_cuando_el_primario_esta_ocupado(monkeypatch):
+    monkeypatch.setattr(panel_estado, "descubrir_zerotier", lambda: [])
     bloqueo = socket.socket()
     bloqueo.bind(("127.0.0.1", 0))
     bloqueo.listen(1)

@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 """Cabina de mando de Saladillo Vivo — servidor HTTP de solo lectura.
 
-Puerto 8090 por default (el 8080 lo ocupa llama-server). Rutas:
+Puerto 8090 por default (el 8080 lo ocupa llama-server). Escucha en varios hosts del
+mismo puerto: 127.0.0.1 (el propio PC) y las IPs ZeroTier (cualquier red propia).
+`--lan` es el escape manual: un único listener 0.0.0.0.
+Rutas:
   GET /             -> HTML
   GET /api/state    -> JSON con los 6 bloques
   GET /reports/X    -> X debe estar en la whitelist (prefijo + extensión) y existir
@@ -29,6 +32,7 @@ from utils.panel_facts import (
     REPORT_PREFIXES,
     collect_all,
 )
+from utils.panel_net import descubrir_zerotier, hosts_a_escuchar
 from utils.panel_view import render
 
 PUERTO_DEFAULT = 8090
@@ -129,29 +133,90 @@ def make_server(host: str, port: int, state: PanelState,
     return ThreadingHTTPServer((host, port), Handler)
 
 
+class PanelServers:
+    """Conjunto de escuchas del mismo puerto: loopback + IPs ZeroTier.
+
+    `abrir` acumula éxitos y fallos en vez de propagar el OSError: ZeroTier puede no
+    estar arriba y el panel tiene que quedar servido en loopback igual.
+    """
+
+    def __init__(self, port: int, state: PanelState, reports_dir: Optional[Path] = None):
+        self.port = port
+        self.state = state
+        self.reports_dir = reports_dir
+        self._servers: list[ThreadingHTTPServer] = []
+        self._sirviendo = False
+        self.failed: list[tuple[str, str]] = []
+
+    @property
+    def bound(self) -> list[str]:
+        """Hosts efectivamente escuchando, en el orden en que se abrieron."""
+        return [servidor.server_address[0] for servidor in self._servers]
+
+    def abrir(self, hosts: list[str]) -> None:
+        for host in hosts:
+            if host in self.bound:
+                continue
+            try:
+                self._servers.append(make_server(host, self.port, self.state, self.reports_dir))
+            except OSError as exc:
+                self.failed.append((host, str(exc)))
+
+    def servir(self) -> None:
+        """El primer listener atiende en el hilo actual; el resto, en hilos daemon."""
+        if not self._servers:
+            return
+        self._sirviendo = True
+        extras = self._servers[1:]
+        hilos = [threading.Thread(target=s.serve_forever, daemon=True) for s in extras]
+        for hilo in hilos:
+            hilo.start()
+        self._servers[0].serve_forever()
+
+    def cerrar(self) -> None:
+        """Apaga las escuchas.
+
+        `shutdown()` solo es seguro en un listener que ya entró a `serve_forever()`: espera
+        la señal de cierre y si nunca sirvió, bloquea para siempre. Los que solo se
+        abrieron (el panel no arrancó, o el reintento los cerró) se cierran con
+        `server_close()`, que libera el socket sin esperar nada.
+        """
+        for servidor in self._servers:
+            if self._sirviendo:
+                servidor.shutdown()
+            else:
+                servidor.server_close()
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Cabina de mando de Saladillo Vivo (solo lectura)")
     parser.add_argument("--port", type=int, default=PUERTO_DEFAULT)
     parser.add_argument("--lan", action="store_true",
-                        help="escuchar en 0.0.0.0 para verlo desde el celular")
+                        help="escuchar en 0.0.0.0 (cubre ZeroTier y la red de casa)")
     args = parser.parse_args(argv)
 
-    host = "0.0.0.0" if args.lan else "127.0.0.1"
+    hosts = hosts_a_escuchar(args.lan, descubrir_zerotier())
     state = PanelState(collect_all)
+    servers = PanelServers(args.port, state)
+    servers.abrir(hosts)
 
-    try:
-        httpd = make_server(host, args.port, state)
-    except OSError as exc:
-        print(f"Puerto {args.port} ocupado o inhábil: {exc}", flush=True)
+    if hosts[0] not in servers.bound:
+        detalle = servers.failed[0][1] if servers.failed else "sin listener"
+        print(f"No se pudo abrir http://{hosts[0]}:{args.port}: {detalle}", flush=True)
+        servers.cerrar()
         return 1
 
-    print(f"Panel de estado en http://{host}:{args.port} (solo lectura)", flush=True)
+    for host in servers.bound:
+        print(f"Panel de estado en http://{host}:{args.port} (solo lectura)", flush=True)
+    for host, error in servers.failed:
+        print(f"Sin escucha en {host}:{args.port}: {error}", flush=True)
+
     try:
-        httpd.serve_forever()
+        servers.servir()
     except KeyboardInterrupt:
         pass
     finally:
-        httpd.shutdown()
+        servers.cerrar()
     return 0
 
 
