@@ -32,11 +32,12 @@ from utils.panel_facts import (
     REPORT_PREFIXES,
     collect_all,
 )
-from utils.panel_net import descubrir_zerotier, hosts_a_escuchar
+from utils.panel_net import IPS_LOOPBACK, descubrir_zerotier, hosts_a_escuchar, hosts_pendientes
 from utils.panel_view import render
 
 PUERTO_DEFAULT = 8090
 TTL_ESTADO = 15.0
+REINTENTO_CADA_S = 60.0
 
 
 class PanelState:
@@ -158,9 +159,16 @@ class PanelServers:
             if host in self.bound:
                 continue
             try:
-                self._servers.append(make_server(host, self.port, self.state, self.reports_dir))
+                servidor = make_server(host, self.port, self.state, self.reports_dir)
             except OSError as exc:
-                self.failed.append((host, str(exc)))
+                if not any(h == host for h, _ in self.failed):
+                    self.failed.append((host, str(exc)))
+                continue
+            self._servers.append(servidor)
+            # El reintento puede abrir escuchas cuando el panel ya está sirviendo:
+            # esas nacen directamente en su propio hilo daemon.
+            if self._sirviendo:
+                threading.Thread(target=servidor.serve_forever, daemon=True).start()
 
     def servir(self) -> None:
         """El primer listener atiende en el hilo actual; el resto, en hilos daemon."""
@@ -188,6 +196,23 @@ class PanelServers:
                 servidor.server_close()
 
 
+def reintentar_zerotier(
+    servers: "PanelServers",
+    cada_s: float,
+    fuente: Callable[[], list[str]],
+    detener: threading.Event,
+) -> None:
+    """Bucle que cada `cada_s` segundos pregunta por IPs ZeroTier y abre las que falten.
+
+    `detener` corta el bucle limpiamente (lo usa main para apagar el hilo al salir).
+    Idempotente: `servers.abrir` ignora hosts ya en `bound`.
+    """
+    while not detener.wait(cada_s):
+        pendientes = hosts_pendientes(servers.bound, fuente())
+        if pendientes:
+            servers.abrir(pendientes)
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Cabina de mando de Saladillo Vivo (solo lectura)")
     parser.add_argument("--port", type=int, default=PUERTO_DEFAULT)
@@ -211,11 +236,28 @@ def main(argv: Optional[list[str]] = None) -> int:
     for host, error in servers.failed:
         print(f"Sin escucha en {host}:{args.port}: {error}", flush=True)
 
+    # El reintento solo tiene sentido sin --lan (un 0.0.0.0 ya cubre ZeroTier) y solo
+    # si quedó el loopback escuchando (que es el primario).
+    detener = threading.Event()
+    hilos_reintento: list[threading.Thread] = []
+    if not args.lan and IPS_LOOPBACK in servers.bound:
+        hilo = threading.Thread(
+            target=reintentar_zerotier,
+            kwargs={"servers": servers, "cada_s": REINTENTO_CADA_S,
+                   "fuente": descubrir_zerotier, "detener": detener},
+            daemon=True,
+        )
+        hilos_reintento.append(hilo)
+        hilo.start()
+
     try:
         servers.servir()
     except KeyboardInterrupt:
         pass
     finally:
+        detener.set()
+        for hilo in hilos_reintento:
+            hilo.join(timeout=1)
         servers.cerrar()
     return 0
 

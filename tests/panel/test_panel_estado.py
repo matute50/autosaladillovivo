@@ -25,6 +25,7 @@ from scripts.panel_estado import (  # noqa: E402
     hosts_a_escuchar,
     main,
     make_server,
+    reintentar_zerotier,
 )
 
 
@@ -197,3 +198,40 @@ def test_main_sin_zerotier_sigue_devolviendo_1_cuando_el_primario_esta_ocupado(m
         assert main(["--port", str(puerto)]) == 1
     finally:
         bloqueo.close()
+
+
+def test_reintento_agrega_listener_cuando_vuelve_zerotier(tmp_path):
+    """ZeroTier se levanta tarde: el panel suma la escucha sin reiniciar el servicio."""
+    reportes = tmp_path / "reports"
+    reportes.mkdir()
+    puerto = puerto_libre()
+    servers = PanelServers(puerto, PanelState(Provider(ESTADO)), reports_dir=reportes)
+    servers.abrir(["127.0.0.1"])
+
+    detener = threading.Event()
+    llamadas = {"n": 0}
+
+    def fuente():
+        llamadas["n"] += 1
+        if llamadas["n"] == 1:
+            return []  # ZeroTier todavía caído
+        detener.set()
+        return ["127.0.0.2"]
+
+    hilo_panel = threading.Thread(target=servers.servir, daemon=True)
+    hilo_panel.start()
+    hilo_reintento = threading.Thread(
+        target=reintentar_zerotier,
+        kwargs={"servers": servers, "cada_s": 0.05, "fuente": fuente, "detener": detener},
+        daemon=True,
+    )
+    hilo_reintento.start()
+    hilo_reintento.join(3)
+    try:
+        assert llamadas["n"] >= 2
+        assert "127.0.0.2" in servers.bound
+        with urlopen(f"http://127.0.0.2:{puerto}/") as res:
+            assert res.status == 200
+    finally:
+        detener.set()
+        servers.cerrar()
