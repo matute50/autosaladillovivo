@@ -34,3 +34,31 @@ You can check out [the https://raw.githubusercontent.com/matute50/saladillovivo/
 The easiest way to deploy your https://raw.githubusercontent.com/matute50/saladillovivo/main/src/app/noticia/[slug]/Software-v3.3.zip app is to use the [Vercel Platform](https://raw.githubusercontent.com/matute50/saladillovivo/main/src/app/noticia/[slug]/Software-v3.3.zip) from the creators of https://raw.githubusercontent.com/matute50/saladillovivo/main/src/app/noticia/[slug]/Software-v3.3.zip
 
 Check out our [https://raw.githubusercontent.com/matute50/saladillovivo/main/src/app/noticia/[slug]/Software-v3.3.zip deployment documentation](https://raw.githubusercontent.com/matute50/saladillovivo/main/src/app/noticia/[slug]/Software-v3.3.zip) for more details.
+
+## Panel de estado (cabina de mando)
+
+Panel local de **solo lectura** para mirar el sistema sin tocar nada: estado global
+(Vigía + servicios), ciclo del pipeline, cron de las últimas 24 h, cuotas Gemini TTS,
+reportes del 9B y cola del 9B. No ejecuta jobs ni publica: para accionar se usa el CLI.
+
+- Código: `scripts/panel_estado.py` (server), `utils/panel_facts.py` (datos), `utils/panel_view.py` (HTML). Solo stdlib.
+- Abrir: `http://localhost:8090` (el 8080 lo usa `llama-server`). Auto-refresco cada 30 s.
+- JSON puro: `http://localhost:8090/api/state`
+
+```bash
+# Correr como servicio (arranca con el usuario, sobrevive al reinicio)
+systemctl --user {start,stop,restart,status} panel-estado
+journalctl --user -u panel-estado -f
+
+# Correr a mano
+.venv/bin/python scripts/panel_estado.py --port 8090
+
+# Verlo desde el celular (misma red): escucha en todas las interfaces
+.venv/bin/python scripts/panel_estado.py --port 8090 --lan
+# -> http://IP-del-PC:8090  (dejar el firewall/puerto cerrado si no lo necesitás)
+```
+
+Reportes servidos por `GET /reports/<nombre>`: solo los que empiezan con
+`parte-`, `incidentes-`, `auditoria-nombres-`, `diagnostico-` o `cola-` y terminan en `.md`/`.txt`.
+Cualquier otra ruta o travesía de path devuelve 404. El panel nunca muestra claves ni valores de `.env`.
+

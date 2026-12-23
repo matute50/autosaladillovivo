@@ -58,8 +58,11 @@ class PanelHandler(BaseHTTPRequestHandler):
     state: PanelState
     reports_dir: Path
 
-    def log_message(self, fmt: str, *args) -> None:  # silencioso: sin spam en el servicio
-        return
+    def log_request(self, code="-", size="-") -> None:
+        # Log mínimo: solo errores (el refresco cada 30 s no inunda el journal).
+        if isinstance(code, int) and code < 400:
+            return
+        super().log_request(code, size)
 
     def do_GET(self) -> None:
         if self.path == "/":
