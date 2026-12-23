@@ -1,0 +1,297 @@
+# -*- coding: utf-8 -*-
+"""Recolectores de hechos del panel de estado de Saladillo Vivo.
+
+Solo stdlib. Cada recolector lee una fuente real y NUNCA lanza excepción ni devuelve
+None: si la fuente falta o está corrupta, el bloque trae ok=False y el panel lo pinta
+como "sin datos". Ninguno escribe ni ejecuta jobs: el panel es de solo lectura.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import subprocess
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Callable, Optional
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+HERMES_DEFAULT = Path(os.path.expanduser("~/.hermes"))
+
+# Mismo default que utils/gemini_tts_rotator.py (constants/voice_directing.py:78).
+LIMIT = int(os.getenv("GEMINI_TTS_DAILY_LIMIT", "10"))
+
+# Sufijos de reporte que el panel puede listar/servir.
+REPORT_PREFIXES = ("parte-", "incidentes-", "auditoria-nombres-", "diagnostico-", "cola-")
+REPORT_EXTS = (".md", ".txt")
+REPORTS_LIMIT = 8
+
+SERVICES = {
+    "openset-llm(9B)": ("openset-llm", True),   # unidad --user del 9B
+    "freellmapi": ("freellmapi", False),        # servicio de sistema
+}
+
+
+def _now_aware(now: Optional[datetime] = None) -> datetime:
+    """`now` ingenuo se interpreta en la zona horaria local."""
+    if now is None:
+        return datetime.now().astimezone()
+    if now.tzinfo is None:
+        return now.astimezone()
+    return now
+
+
+def _parse_iso(value: str) -> Optional[datetime]:
+    """ISO con o sin offset; ingenuo se asume local. None si no se puede parsear."""
+    try:
+        dt = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return dt if dt.tzinfo else dt.astimezone()
+
+
+# --- Vigía ---
+
+def read_vigia(hermes: Path) -> dict:
+    """`~/.hermes/cache/vigia_state` + últimos blackouts registrados."""
+    state_path = hermes / "cache" / "vigia_state"
+    state = None
+    try:
+        state = state_path.read_text(encoding="utf-8").strip() or None
+    except OSError:
+        pass
+    blackouts: list[str] = []
+    try:
+        lines = (hermes / "cache" / "vigia_blackouts.log").read_text(encoding="utf-8").splitlines()
+        blackouts = [line.strip() for line in lines if line.strip()][-6:]
+    except OSError:
+        pass
+    return {"state": state, "blackouts": blackouts, "ok": state is not None}
+
+
+# --- Servicios ---
+
+def _systemctl_is_active(unit: str, user: bool) -> str:
+    cmd = ["systemctl"] + (["--user"] if user else []) + ["is-active", unit]
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout.strip()
+
+
+def read_services(runner: Optional[Callable[[str, bool], str]] = None) -> dict:
+    """Estado de los servicios locales. Timeout o fallo -> "?" (el panel sigue vivo)."""
+    check = runner or _systemctl_is_active
+    out: dict = {}
+    for label, (unit, user) in SERVICES.items():
+        try:
+            out[label] = check(unit, user) or "?"
+        except Exception:
+            out[label] = "?"
+    return out
+
+
+# --- Cron 24 h ---
+
+def read_cron(hermes: Path, since: datetime) -> dict:
+    """Jobs configurados + corridas completadas/fallidas desde `since`.
+
+    `executions.db` no tiene tabla `jobs`: los nombres se resuelven con jobs.json.
+    """
+    jobs_total = 0
+    names: dict[str, str] = {}
+    try:
+        data = json.loads((hermes / "cron" / "jobs.json").read_text(encoding="utf-8"))
+        jobs = data.get("jobs", data if isinstance(data, list) else [])
+        jobs_total = len(jobs)
+        names = {j["id"]: j.get("name") or j["id"] for j in jobs if isinstance(j, dict) and "id" in j}
+    except (OSError, ValueError):
+        pass
+
+    runs: dict[str, dict[str, int]] = {}
+    last_error: Optional[str] = None
+    db = hermes / "cron" / "executions.db"
+    since_aware = _now_aware(since)
+    try:
+        con = sqlite3.connect(db)
+        rows = con.execute(
+            "SELECT job_id, status, finished_at FROM executions WHERE finished_at IS NOT NULL"
+        ).fetchall()
+        con.close()
+        for job_id, status, finished_at in rows:
+            dt = _parse_iso(finished_at)
+            if dt is None or dt < since_aware:
+                continue
+            name = names.get(job_id, job_id)
+            bucket = runs.setdefault(name, {"ok": 0, "failed": 0})
+            if status == "completed":
+                bucket["ok"] += 1
+            else:
+                bucket["failed"] += 1
+                if last_error is None or finished_at > last_error:
+                    last_error = finished_at
+    except sqlite3.Error:
+        return {"jobs": jobs_total, "runs": {}, "last_error": None, "ok": False}
+
+    return {"jobs": jobs_total, "runs": runs, "last_error": last_error, "ok": bool(runs)}
+
+
+# --- Cuotas Gemini ---
+
+def read_quota(repo: Path) -> dict:
+    """`data/gemini_quota_state.json` escrito por utils/gemini_tts_rotator.py."""
+    try:
+        data = json.loads((repo / "data" / "gemini_quota_state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"updated": None, "limit": LIMIT, "slots": [], "ok": False}
+
+    now_ts = datetime.now().timestamp()
+    slots: list[dict] = []
+    for key, raw in (data.get("slots") or {}).items():
+        if not isinstance(raw, dict):
+            continue
+        try:
+            slot = int(key)
+        except (TypeError, ValueError):
+            slot = key  # type: ignore[assignment]
+        requests = int(raw.get("requests") or 0)
+        exhausted_until = float(raw.get("exhausted_until") or 0.0)
+        slots.append(
+            {
+                "slot": slot,
+                "requests": requests,
+                "remaining": max(0, LIMIT - requests),
+                "agotada": exhausted_until > now_ts,
+                "exhausted_until": exhausted_until,
+                "day": raw.get("day"),
+            }
+        )
+    slots.sort(key=lambda s: (isinstance(s["slot"], str), s["slot"]))
+    return {
+        "updated": data.get("updated"),
+        "limit": LIMIT,
+        "slots": slots,
+        "ok": bool(slots),
+    }
+
+
+# --- Ciclo del pipeline ---
+
+def read_cycle(repo: Path, now: Optional[datetime] = None) -> dict:
+    """`data/cycle_summary.json` del último ciclo completo."""
+    try:
+        c = json.loads((repo / "data" / "cycle_summary.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        c = {}
+
+    end = _parse_iso(c.get("end_time") or "")
+    minutes = None
+    if end is not None:
+        minutes = round((_now_aware(now) - end).total_seconds() / 60, 1)
+
+    return {
+        "start": c.get("start_time"),
+        "duration_s": c.get("duration_seconds"),
+        "scraped": c.get("scraped_count"),
+        "drafts": c.get("drafts_saved_to_db"),
+        "slides": c.get("slides_generated_count"),
+        "audios": c.get("audios_generated_count"),
+        "published": c.get("published_count"),
+        "minutes_since": minutes,
+        "ok": bool(c),
+    }
+
+
+# --- Reportes 9B ---
+
+def read_reports(hermes: Path) -> list[dict]:
+    """Reportes de 9B listables por el panel (whitelist de prefijo + extensión)."""
+    out: list[dict] = []
+    try:
+        entries = list((hermes / "reports").iterdir())
+    except OSError:
+        return out
+    for p in entries:
+        if not p.is_file() or p.suffix not in REPORT_EXTS:
+            continue
+        prefix = next((pre for pre in REPORT_PREFIXES if p.name.startswith(pre)), None)
+        if prefix is None:
+            continue
+        out.append(
+            {
+                "name": p.name,
+                "kind": prefix.rstrip("-"),
+                "ext": p.suffix,
+                "mtime_iso": datetime.fromtimestamp(p.stat().st_mtime).isoformat(timespec="seconds"),
+            }
+        )
+    out.sort(key=lambda r: r["mtime_iso"], reverse=True)
+    return out[:REPORTS_LIMIT]
+
+
+# --- Cola de 9B ---
+
+def read_cola(hermes: Path, day: Optional[str] = None) -> dict:
+    """`cache/cola_9b/queue-YYYY-MM-DD.json` del día indicado (hoy por defecto)."""
+    day = day or date.today().isoformat()
+    path = hermes / "cache" / "cola_9b" / f"queue-{day}.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"pending": 0, "generated": None, "ok": False}
+    items = data.get("items") or []
+    return {"pending": len(items), "generated": data.get("generated"), "ok": True}
+
+
+# --- Ensamble ---
+
+def collect_all(
+    hermes: Path = HERMES_DEFAULT,
+    repo: Path = REPO_ROOT,
+    now: Optional[datetime] = None,
+    runner: Optional[Callable[[str, bool], str]] = None,
+    day: Optional[str] = None,
+) -> dict:
+    """Los 6 bloques del panel + estado global derivado."""
+    now_aware = _now_aware(now)
+    vigia = read_vigia(hermes)
+    servicios = read_services(runner)
+    cron = read_cron(hermes, since=now_aware - timedelta(hours=24))
+    quota = read_quota(repo)
+    cycle = read_cycle(repo, now=now_aware)
+    cola = read_cola(hermes, day=day)
+
+    sin_datos = [
+        nombre
+        for nombre, bloque in (
+            ("pipeline", cycle),
+            ("cron", cron),
+            ("quota", quota),
+            ("cola", cola),
+        )
+        if not bloque["ok"]
+    ]
+
+    libres = sum(s["remaining"] for s in quota["slots"])
+    fallos_cron = sum(b["failed"] for b in cron["runs"].values())
+    servicios_caidos = [label for label, value in servicios.items() if value != "active"]
+
+    if vigia["state"] is not None and vigia["state"] != "ONLINE":
+        status = "CAÍDA"
+    elif vigia["state"] is None or servicios_caidos or fallos_cron or quota["ok"] and libres == 0:
+        status = "PRECAUCIÓN"
+    else:
+        status = "OK"
+
+    return {
+        "generated_at": now_aware.isoformat(timespec="seconds"),
+        "global": {
+            "status": status,
+            "vigia": vigia["state"],
+            "servicios": servicios,
+            "blackouts": vigia["blackouts"],
+            "sin_datos": sin_datos,
+        },
+        "pipeline": cycle,
+        "cron": cron,
+        "quota": quota,
+        "reports": read_reports(hermes),
+        "cola": cola,
+    }
