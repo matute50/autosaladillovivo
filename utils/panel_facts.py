@@ -353,8 +353,9 @@ def collect_all(
     now: Optional[datetime] = None,
     runner: Optional[Callable[[str, bool], str]] = None,
     day: Optional[str] = None,
+    pc: Optional[dict] = None,
 ) -> dict:
-    """Los 6 bloques del panel + estado global derivado."""
+    """Los bloques del panel + estado global derivado; `pc` es informativo."""
     now_aware = _now_aware(now)
     vigia = read_vigia(hermes)
     servicios = read_services(runner)
@@ -362,6 +363,7 @@ def collect_all(
     quota = read_quota(repo)
     cycle = read_cycle(repo, now=now_aware)
     cola = read_cola(hermes, day=day)
+    pc_bloque = pc if pc is not None else read_pc()
 
     sin_datos = [
         nombre
@@ -399,4 +401,5 @@ def collect_all(
         "quota": quota,
         "reports": read_reports(hermes),
         "cola": cola,
+        "pc": pc_bloque,
     }

@@ -327,15 +327,66 @@ def test_read_pc_todo_faltante_sin_excepcion(tmp_path):
 
 # --- ensamble ---
 
+PC_CANNED = {"cpu": 42, "ram": 63, "temp_c": 67, "ok": True}
+
+
 def test_collect_all_sin_fuentes_nunca_none(tmp_path):
     vacio = tmp_path / "nada"
     vacio.mkdir()
-    st = collect_all(vacio, vacio, now=dt(2026, 12, 22, 12, 0), runner=lambda u, s: "inactive")
-    for k in ("global", "pipeline", "cron", "quota", "reports", "cola"):
+    st = collect_all(vacio, vacio, now=dt(2026, 12, 22, 12, 0), runner=lambda u, s: "inactive", pc=PC_CANNED)
+    for k in ("global", "pipeline", "cron", "quota", "reports", "cola", "pc"):
         assert st[k] is not None
     assert st["global"]["sin_datos"] == ["pipeline", "cron", "quota", "cola"]
     assert st["global"]["status"] == "PRECAUCIÓN"
     assert st["generated_at"]
+
+
+def test_collect_all_agrega_bloque_pc(tmp_path):
+    hermes = make_hermes(
+        tmp_path,
+        executions=[("e105e87ef1b8", "completed", "2026-12-22T11:00:00+00:00")],
+        reports=["parte-2026-12-22.md"],
+        cola={"generated": "2026-12-22T21:40:00", "items": []},
+    )
+    repo = make_repo(
+        tmp_path,
+        quota={"slots": {"2": {"requests": 4, "day": "2026-12-22"}}, "updated": "u"},
+        cycle=CYCLE_OK,
+    )
+    st = collect_all(
+        hermes,
+        repo,
+        now=dt(2026, 12, 22, 22, 31, 41),
+        runner=lambda unit, user: "active",
+        day="2026-12-22",
+        pc=PC_CANNED,
+    )
+    assert st["pc"] == PC_CANNED
+    assert "pc" not in st["global"]["sin_datos"]
+
+
+def test_collect_all_pc_no_empuja_precaucion(tmp_path):
+    hermes = make_hermes(
+        tmp_path,
+        executions=[("e105e87ef1b8", "completed", "2026-12-22T11:00:00+00:00")],
+        reports=["parte-2026-12-22.md"],
+        cola={"generated": "2026-12-22T21:40:00", "items": []},
+    )
+    repo = make_repo(
+        tmp_path,
+        quota={"slots": {"2": {"requests": 4, "day": "2026-12-22"}}, "updated": "u"},
+        cycle=CYCLE_OK,
+    )
+    st = collect_all(
+        hermes,
+        repo,
+        now=dt(2026, 12, 22, 22, 31, 41),
+        runner=lambda unit, user: "active",
+        day="2026-12-22",
+        pc={"cpu": 99, "ram": 99, "temp_c": 95, "ok": True},
+    )
+    assert st["global"]["status"] == "OK"
+    assert st["global"]["sin_datos"] == []
 
 
 def test_collect_all_todo_online_status_ok(tmp_path):
@@ -356,9 +407,11 @@ def test_collect_all_todo_online_status_ok(tmp_path):
         now=dt(2026, 12, 22, 22, 31, 41),  # reloj local naive, como escribe cycle_summary.json
         runner=lambda unit, user: "active",
         day="2026-12-22",
+        pc=PC_CANNED,
     )
     assert st["global"]["status"] == "OK"
     assert st["global"]["sin_datos"] == []
     assert st["global"]["vigia"] == "ONLINE"
     assert st["pipeline"]["minutes_since"] == 30.0
     assert st["reports"][0]["name"] == "parte-2026-12-22.md"
+    assert st["pc"] == PC_CANNED
