@@ -11,6 +11,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
@@ -246,6 +247,102 @@ def read_cola(hermes: Path, day: Optional[str] = None) -> dict:
         return {"pending": 0, "generated": None, "ok": False}
     items = data.get("items") or []
     return {"pending": len(items), "generated": data.get("generated"), "ok": True}
+
+
+# --- PC ---
+
+def _lectura_cpu(path: Path = Path("/proc/stat")) -> Optional[list[int]]:
+    """Línea global `cpu ` de /proc/stat como lista de enteros (o None)."""
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("cpu "):
+                return [int(x) for x in line.split()[1:]]
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _muestrear_cpu(espera_s: float = 0.5) -> Optional[tuple[list[int], list[int]]]:
+    """Dos lecturas de /proc/stat separadas `espera_s` segundos."""
+    primera = _lectura_cpu()
+    if primera is None:
+        return None
+    time.sleep(espera_s)
+    segunda = _lectura_cpu()
+    return (primera, segunda) if segunda is not None else None
+
+
+def _cpu_porcentaje(lecturas: Optional[tuple[list[int], list[int]]]) -> Optional[int]:
+    """% de CPU entre dos lecturas de /proc/stat: busy/total redondeado, recortado a 0-100."""
+    if lecturas is None:
+        return None
+    antes, despues = lecturas
+    total = sum(despues) - sum(antes)
+    holgura = (
+        despues[3] + (despues[4] if len(despues) > 4 else 0)
+        - (antes[3] + (antes[4] if len(antes) > 4 else 0))
+    )
+    if total <= 0:
+        return None
+    return max(0, min(100, round(100 * (total - holgura) / total)))
+
+
+def _memoria_porcentaje(meminfo: Path) -> Optional[int]:
+    """% de RAM en uso: (MemTotal − MemAvailable) / MemTotal de /proc/meminfo."""
+    valores: dict[str, int] = {}
+    try:
+        for line in meminfo.read_text(encoding="utf-8").splitlines():
+            nombre, sep, resto = line.partition(":")
+            if sep and nombre in ("MemTotal", "MemAvailable"):
+                valores[nombre] = int(resto.split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+    total, disponible = valores.get("MemTotal"), valores.get("MemAvailable")
+    if not total or disponible is None:
+        return None
+    return max(0, min(100, round(100 * (total - disponible) / total)))
+
+
+def _temperatura_cpu(termicas: Path) -> Optional[int]:
+    """Temperatura del CPU: zona térmica de type x86_pkg_temp (°C enteros).
+
+    Solo esa zona es la del CPU; sin ella no se inventa con acpitz ni otras.
+    """
+    try:
+        zonas = sorted(termicas.glob("thermal_zone*"))
+    except OSError:
+        return None
+    for zona in zonas:
+        try:
+            if (zona / "type").read_text(encoding="utf-8").strip() != "x86_pkg_temp":
+                continue
+            return round(int((zona / "temp").read_text(encoding="utf-8").strip()) / 1000)
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def read_pc(
+    lecturas: Optional[tuple[list[int], list[int]]] = None,
+    meminfo: Path = Path("/proc/meminfo"),
+    termicas: Path = Path("/sys/class/thermal"),
+) -> dict:
+    """CPU %, RAM % y temperatura del CPU. Informativo: no empuja el estado global.
+
+    `lecturas` es inyectable para tests; si es None se miden dos /proc/stat con 0,5 s de
+    espera. Cada fuente faltante deja su campo en None; nunca levanta ni devuelve None.
+    """
+    if lecturas is None:
+        lecturas = _muestrear_cpu()
+    cpu = _cpu_porcentaje(lecturas)
+    ram = _memoria_porcentaje(meminfo)
+    temp = _temperatura_cpu(termicas)
+    return {
+        "cpu": cpu,
+        "ram": ram,
+        "temp_c": temp,
+        "ok": any(v is not None for v in (cpu, ram, temp)),
+    }
 
 
 # --- Ensamble ---

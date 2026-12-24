@@ -14,6 +14,7 @@ from utils.panel_facts import (
     read_cola,
     read_cron,
     read_cycle,
+    read_pc,
     read_quota,
     read_reports,
     read_services,
@@ -252,6 +253,76 @@ def test_read_cola_sin_archivo(tmp_path):
     r = read_cola(make_hermes(tmp_path), day="2026-12-22")
     assert r["ok"] is False
     assert r["pending"] == 0
+
+
+# --- PC ---
+
+def make_pc(tmp_path, *, meminfo_text=None, zones=None):
+    """meminfo: archivo con contenido dado; zones: {nombre: (type, temp_text_o_None)}."""
+    pc_dir = tmp_path / "pc"
+    pc_dir.mkdir()
+    if meminfo_text is not None:
+        (pc_dir / "meminfo").write_text(meminfo_text)
+    termicas = pc_dir / "thermal"
+    termicas.mkdir()
+    for nombre, (ztype, temp) in (zones or {}).items():
+        zona = termicas / nombre
+        zona.mkdir()
+        (zona / "type").write_text(ztype)
+        if temp is not None:
+            (zona / "temp").write_text(temp)
+    return pc_dir / "meminfo", termicas
+
+
+LECTURAS_CPU = ([100, 0, 50, 800, 10, 0, 0, 0, 0, 0], [150, 0, 75, 1200, 15, 0, 0, 0, 0, 0])
+# d_total = 480, d_idle = 405 → busy 75/480 → 15.6 % → redondea a 16
+
+
+def test_read_pc_cpu_ram_y_temperatura(tmp_path):
+    meminfo, termicas = make_pc(
+        tmp_path,
+        meminfo_text="MemTotal:  16000 kB\nMemFree:  1000 kB\nMemAvailable:  4000 kB\n",
+        zones={"thermal_zone0": ("acpitz", "27800"), "thermal_zone1": ("x86_pkg_temp", "67400")},
+    )
+    r = read_pc(lecturas=LECTURAS_CPU, meminfo=meminfo, termicas=termicas)
+    assert r["ok"] is True
+    assert r["cpu"] == 16 and r["ram"] == 75 and r["temp_c"] == 67
+
+
+def test_read_pc_sin_x86_pkg_temp_no_inventa(tmp_path):
+    meminfo, termicas = make_pc(tmp_path, zones={"thermal_zone0": ("acpitz", "27800")})
+    r = read_pc(lecturas=LECTURAS_CPU, meminfo=meminfo, termicas=termicas)
+    assert r["temp_c"] is None and r["ok"] is True
+
+
+def test_read_pc_sensor_sin_temp_lectura(tmp_path):
+    meminfo, termicas = make_pc(tmp_path, zones={"thermal_zone0": ("x86_pkg_temp", None)})
+    r = read_pc(lecturas=LECTURAS_CPU, meminfo=meminfo, termicas=termicas)
+    assert r["temp_c"] is None
+
+
+def test_read_pc_meminfo_sin_memavailable(tmp_path):
+    meminfo, termicas = make_pc(tmp_path, meminfo_text="MemTotal:  16000 kB\nMemFree:  1000 kB\n")
+    r = read_pc(lecturas=LECTURAS_CPU, meminfo=meminfo, termicas=termicas)
+    assert r["ram"] is None
+
+
+def test_read_pc_delta_cpu_invalido_nunca_negativo(tmp_path):
+    meminfo, termicas = make_pc(
+        tmp_path, meminfo_text="MemTotal:  16000 kB\nMemAvailable:  4000 kB\n"
+    )
+    r = read_pc(lecturas=(LECTURAS_CPU[0], LECTURAS_CPU[0]), meminfo=meminfo, termicas=termicas)
+    assert r["cpu"] is None
+
+
+def test_read_pc_todo_faltante_sin_excepcion(tmp_path):
+    r = read_pc(
+        lecturas=(LECTURAS_CPU[0], LECTURAS_CPU[0]),
+        meminfo=tmp_path / "noexiste",
+        termicas=tmp_path / "tampoco",
+    )
+    assert r["ram"] is None and r["temp_c"] is None and r["cpu"] is None
+    assert r["ok"] is False
 
 
 # --- ensamble ---
