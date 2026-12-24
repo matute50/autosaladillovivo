@@ -160,12 +160,34 @@ def test_adapt_text_no_pierde_atribucion():
 
 def test_adapt_text_no_agrega_palabras_nuevas():
     """adapt_text_for_tts no debe agregar tokens que no estaban en la entrada.
-    Esto protege contra regresiones donde el join incorrecto produce duplicados."""
+
+    Excepción: los respellings fonéticos del glosario audio son reemplazos 1:1
+    intencionales (regla "pronunciación del topónimo": Saladillo→Saladisho,
+    saladillense→saladishense; ver la skill glossary-management). Por eso la
+    línea base se calcula DESPUÉS de aplicar el glosario, no sobre el texto crudo.
+    Lo que sí debe seguir prohibido es inyectar o duplicar fragmentos por el
+    join incorrecto de _split_recursive / _estructura_y_respiracion.
+    """
+    from utils.glossary_manager import apply_audio_glossary
     text = 'Una delegación saladillense completa llegó a la Basílica.'
     result = adapt_text_for_tts(text, final_pause=False)
+
     def _norm(s: str) -> set:
         return set(w.strip(".,!?;:") for w in s.lower().split() if w.strip(".,!?;:"))
-    orig = _norm(text)
+    def _tokens(s: str) -> list:
+        return [w.strip(".,!?;:") for w in s.lower().split() if w.strip(".,!?;:")]
+
+    # Base esperada: el texto con el glosario audio aplicado (los respellings
+    # fonéticos ya cuentan como tokens "esperados", no como agregados).
+    expected = _norm(apply_audio_glossary(text))
     result_words = _norm(result)
-    added = result_words - orig
+    added = result_words - expected
     assert not added, f"palabras nuevas agregadas: {added} — result={result!r}"
+
+    # Salvaguardia del join: no se duplica ninguna palabra más veces de las
+    # que aparecen en la entrada (con el glosario aplicado) — captura el bug
+    # original de concatenación que duplicaba fragmentos intermedios.
+    exp_list = _tokens(apply_audio_glossary(text))
+    res_list = _tokens(result)
+    dup = [w for w in res_list if res_list.count(w) > exp_list.count(w)]
+    assert not dup, f"palabras duplicadas por join: {dup} — result={result!r}"
