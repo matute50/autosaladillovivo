@@ -50,6 +50,7 @@ ESTADO = {
     "reports": [{"name": "parte-2026-12-22.md", "kind": "parte", "ext": ".md",
                  "mtime_iso": "2026-12-22T21:40:00"}],
     "cola": {"pending": 0, "ok": True},
+    "pc": {"cpu": 42, "ram": 63, "temp_c": 67, "ok": True},
 }
 
 
@@ -81,6 +82,7 @@ def test_get_html_y_json(servidor):
         data = json.loads(res.read().decode("utf-8"))
         assert data["global"]["status"] == "OK"
         assert data["pipeline"]["minutes_since"] == 30.0
+        assert data["pc"]["cpu"] == 42
 
 
 def test_ruta_desconocida_es_404(servidor):
