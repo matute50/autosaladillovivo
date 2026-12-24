@@ -28,7 +28,7 @@ import logging
 import threading
 from datetime import datetime, timedelta
 
-from .scraper_agent import ScraperAgent, are_articles_duplicate
+from .scraper_agent import ScraperAgent, are_articles_duplicate, es_noticia_necrologica
 from .article_ledger import (
     classify_candidates,
     known_source_identities,
@@ -75,6 +75,42 @@ def filter_notas_de_turno(articulos):
     mantenidas, descartadas = [], []
     for art in articulos:
         if FarmaciaTurnoAgent.es_nota_de_turno((art or {}).get('title') or ''):
+            descartadas.append(art)
+        else:
+            mantenidas.append(art)
+    return mantenidas, descartadas
+
+
+# ---------------------------------------------------------------------------
+# Necrológicas (partes CESPAZ / esquelas): NUNCA publicarlas como noticia.
+# El dato ya vive en la tabla `necrologicas` (la recarga NecrologicasAgent en
+# cada runner) y se muestra en la tarjeta Velador. Si además se publican en
+# `articles`, aparecen DOS veces en el sitio: una card muda (sin audio ni
+# slide, porque PASO 4/5 las omite a propósito) más la tarjeta del Velador, y
+# cada una genera un [QA-Final ERROR] 'Audio vacío' que el RepairLoop saltea.
+# Caso auditado 2026-12-24: articles.id=1722 'Necrológica Gestal' servido en
+# /noticia/necrologica-gestal. Regresión:
+# tests/necrologicas/test_necrologicas_publish_gate.py
+# Una NOTICIA de fallecimiento (accidente, causa, reclamos) NO es parte y se
+# trata como cualquier nota: conserva audio, slide y locución.
+# ---------------------------------------------------------------------------
+def _url_de_articulo(art):
+    """La URL está bajo claves distintas según si la fila viene del scraper o de Supabase."""
+    art = art or {}
+    return art.get('url') or art.get('source_url') or art.get('link') or ''
+
+
+def es_parte_necrologico(art):
+    """Gate único: True si esta fila es una placa fúnebre y no una noticia."""
+    art = art or {}
+    return es_noticia_necrologica(art.get('title') or '', art.get('text') or '', _url_de_articulo(art))
+
+
+def filter_necrologicas(articulos):
+    """Devuelve (mantenidas, descartadas) excluyendo partes necrológicas del feed."""
+    mantenidas, descartadas = [], []
+    for art in (articulos or []):
+        if es_parte_necrologico(art):
             descartadas.append(art)
         else:
             mantenidas.append(art)
@@ -252,10 +288,26 @@ class OrchestratorAgent:
             logger.info(f"🚫 [PASO 1] {len(notas_turno)} nota(s) de farmacia de turno descartada(s): cubiertas por FarmaciaOverlay.")
             duplicate_articles.extend(notas_turno)
 
+        # Las necrológicas (partes CESPAZ, esquelas, obituarios) tampoco se guardan
+        # ni publican: ya viven en la tabla `necrologicas` y se muestran en la
+        # tarjeta Velador. Quedan registradas como tratadas para no re-procesarlas.
+        scraped_articles, partes_necrologicas = filter_necrologicas(scraped_articles)
+        if partes_necrologicas:
+            titulos = ", ".join((a or {}).get('title', '') for a in partes_necrologicas)
+            logger.info(f"🚫 [PASO 1] {len(partes_necrologicas)} necrológica(s) descartada(s) del ciclo de noticias "
+                        f"(van al Velador, no a articles): {titulos}")
+            duplicate_articles.extend(partes_necrologicas)
+
         if not scraped_articles:
             logger.info("ℹ️ No se detectaron noticias nuevas en las portadas.")
             # Verificar si hay borradores previos pendientes de procesar
             pending_db = self.storage_agent.find_pending_ai_articles(limit=5)
+            # Un borrador necrológico guardado antes de este gate no vuelve al
+            # ciclo: se lo deja purgar (mantenimiento >2 días) y el Velador ya
+            # muestra ese dato desde la tabla `necrologicas`.
+            pending_db, necro_pendentes = filter_necrologicas(pending_db)
+            if necro_pendentes:
+                logger.info(f"🚫 {len(necro_pendentes)} borrador(es) necrológico(s) excluido(s) del flujo de noticias.")
             if not pending_db:
                 logger.info("✅ No hay tareas pendientes en la base de datos.")
                 save_article_state(DATA_DIR, article_state, duplicate_articles=duplicate_articles)
@@ -333,6 +385,9 @@ class OrchestratorAgent:
             # nunca llegó a PASO 4/5/6 (ej.: ciclo colgado por quota del TTS). Si no
             # se los reencola acá, el draft queda huérfano para siempre.
             pending_db = self.storage_agent.find_pending_ai_articles(limit=5)
+            pending_db, necro_pendentes = filter_necrologicas(pending_db)
+            if necro_pendentes:
+                logger.info(f"🚫 [PASO 2] {len(necro_pendentes)} borrador(es) necrológico(s) excluido(s) de la reencola.")
             if pending_db:
                 logger.info(f"🔁 [PASO 2] Sin notas nuevas aceptadas: recuperando {len(pending_db)} borrador(es) pendiente(s) de ciclos previos.")
                 articles_to_process = pending_db
@@ -518,6 +573,10 @@ class OrchestratorAgent:
             # (p.ej. borrador viejo recuperado de la DB), no se publica.
             if FarmaciaTurnoAgent.es_nota_de_turno(art.get('title') or ''):
                 logger.info(f"🚫 [PASO 7] ID {art_id}: nota de farmacia de turno NO publicada (cubre FarmaciaOverlay).")
+                continue
+            # Red de seguridad: necrológica → Velador, nunca card en el feed.
+            if es_parte_necrologico(art):
+                logger.info(f"🚫 [PASO 7] ID {art_id}: necrológica NO publicada (cubre la tarjeta Velador).")
                 continue
             img = art.get('image_url')
             pub = self.publisher_agent.publish_article(art_id, image_url=img, immediate=self.immediate_publish)

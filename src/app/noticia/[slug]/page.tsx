@@ -21,6 +21,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     .from('articles')
     .select('title, description, og_image_url')
     .eq('slug', slug)
+    // Sólo notas publicadas: un borrador (o una placa necrológica des-publicada)
+    // no debe seguir sirviéndose por URL directa.
+    .eq('status', 'published')
     .single();
 
   if (!article) {

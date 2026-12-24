@@ -248,19 +248,35 @@ class TestRepairLoopRun:
         assert summary['repaired'] == 1
         assert ledger.attempts(1378) == 1
 
-    def test_necrologica_is_skipped_not_generated(self, tmp_path, monkeypatch):
-        row = _row(title='Falleció un vecino de Azpeitia',
-                   audio_url=None, url_slide=None)
+    def test_necrologica_es_salteada_no_reparada(self, tmp_path, monkeypatch):
+        # Firma real de placa CESPAZ (parte de PEDRO JORGE AZPEITIA, 2026-12-08).
+        # Desde 2026-12-24 la necrológica ni siquiera llega acá (gate de PASO 1
+        # y PASO 7); este test sostiene la última barrera: si una placa ya está
+        # en Supabase y QA-Final la reporta, el RepairLoop no gasta audio/slide.
+        row = _row(title='Necrológica Azpeitia', audio_url=None, url_slide=None)
         loop, http, audio, slide, *_ = _make_loop(tmp_path, monkeypatch, {1378: row})
         # QA-Final ya entrega el title real en el dict de error_articles:
         # la necrológica se filtra antes de gastar fetch ni generación.
         summary = loop.run([_err(1378, 'audio_url', 'url_slide',
-                                 title='Falleció un vecino de Azpeitia')])
-        # Política implícita actual: necrológicas van sin audio/slide (Item 6).
+                                 title='Necrológica Azpeitia')])
         assert summary['skipped_necro'] == 1
         assert http.gets == []
         assert audio.calls == []
         assert slide.calls == []
+
+    def test_noticia_de_fallecimiento_desarrollada_si_se_repara(self, tmp_path, monkeypatch):
+        """Regresión auditada 2026-12-24: articles.id=1720 'Falleció transportista
+        en una planta de acopio' quedó muda y sin slide porque la keyword
+        'falleció' la marcaba necrológica. Una noticia con hecho, contexto y
+        reclamos NO es placa: entra al bucle y se le repara audio y slide."""
+        titulo = 'Falleció transportista en una planta de acopio'
+        row = _row(title=titulo, audio_url=None, url_slide=None)
+        loop, http, audio, slide, *_ = _make_loop(tmp_path, monkeypatch, {1378: row})
+        summary = loop.run([_err(1378, 'audio_url', 'url_slide', title=titulo)])
+        assert summary['skipped_necro'] == 0
+        assert summary['repaired'] == 1
+        assert audio.calls != []
+        assert slide.calls != []
 
     def test_ledger_cap_blocks_fourth_cycle(self, tmp_path, monkeypatch):
         ledger = RepairLedger(tmp_path / 'repair_attempts.json', max_attempts=3)

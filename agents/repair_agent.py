@@ -12,10 +12,13 @@ backfill_gancho.py) existían pero nadie los llamaba. Este módulo:
      (audio → slide con galería completa → gancho validado → imagen),
      parchea Supabase y re-audita.
 
-Ruling editorial: las necrológicas se EXCLUYEN del bucle — hoy el pipeline
-omite su audio/slide a propósito (orchestrator PASO 4/5) y decidir si deberían
-tenerlos es el Item 6 de MEJORAS-2026-12-08, no este módulo. Los errores de
-'title'/'text' tampoco se reparan acá (Items 2/3: idioma y cuerpo).
+Ruling editorial (decidida 2026-12-24, Opción A): las necrológicas se EXCLUYEN
+del bucle porque no son noticias: la placa la muestra la tarjeta Velador desde
+la tabla `necrologicas`. El gate duro está en OrchestratorAgent (PASO 1 y
+PASO 7); acá queda la última barrera por si una placa ya estaba guardada en
+Supabase. Una NOTICIA de fallecimiento (accidente, causa, reclamos) no es
+placa y sí se repara. Los errores de 'title'/'text' tampoco se reparan acá
+(Items 2/3: idioma y cuerpo).
 """
 
 from __future__ import annotations
@@ -255,8 +258,8 @@ class RepairLoop:
             meta = meta_by_id.get(aid) or {}
             if es_noticia_necrologica(title=meta.get('title') or ''):
                 summary['skipped_necro'] += 1
-                logger.info(f"[QA-Repair] ID {aid}: necrológica — sin audio/slide "
-                            f"(política actual, Item 6).")
+                logger.info(f"[QA-Repair] ID {aid}: necrológica — no se repara ni se le "
+                            f"genera audio/slide (la placa la muestra la tarjeta Velador).")
                 continue
             if not self.ledger.can_attempt(aid):
                 summary['skipped_max'] += 1

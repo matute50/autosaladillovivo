@@ -317,39 +317,93 @@ def get_article_gallery_score(article: dict) -> float:
     return max(0, min(100, composite))
 
 
-# Palabras clave que identifican una necrológica, fallecimiento o sepelio.
-# Se usan para NO generar audio ni slide a estas noticias (directiva editorial).
-_NECROLOGY_KEYWORDS = [
-    'necrolog', 'necrológica', 'necrologica', 'esquela', 'obituario', 'obituaria',
-    'fallecimient', 'falleció', 'fallecio', 'fallecido', 'fallecida', 'fallecidos',
-    'sepelio', 'velatorio', 'velor', 'velatorio', 'velatorio', 'inhumación', 'inhumacion',
-    'cremación', 'cremacion', 'partió a la eternidad', 'partio a la eternidad',
-    'en paz descanse', 'descanse en paz', 'q.e.p.d.', 'qepd', 'q.e.p.d', 'q e p d',
-    'exequias', 'misa de cuerpo presente', 'despedida del cuerpo',
-    'casa velatoria', 'servicio fúnebre', 'servicio funebre', 'funeraria',
-    'luto', 'con profundo pesar', 'con pesar comunican', 'fallece', 'muere',
-    'perdió la vida', 'perdio la vida', 'tras su deceso', 'deceso', 'decesos',
-]
+# ---------------------------------------------------------------------------
+# Qué es una necrológica (directiva editorial "Opción A", 2026-12-24)
+# ---------------------------------------------------------------------------
+# NECROLÓGICA = el PARTE/placa fúnebre que el medio publica como anuncio
+# ("Necrológica Gestal", esquela, obituario). Esos partes NO son noticias:
+# viven en la tabla `necrologicas` y se muestran en la tarjeta Velador.
+#
+# NOTICIA de fallecimiento = un hecho desarrollado con contexto (accidente
+# laboral, causa, rol del vecino, reclamos, investigación). Esa nota SÍ se
+# redacta, se locuta y lleva slide como cualquier otra.
+#
+# Por eso la detección es ESTRUCTURAL (título / sección de la URL / fórmula de
+# placa), nunca por la palabra "falleció". La lista de keywords anterior
+# ('falleció', 'fallece', 'muere', 'luto', 'deceso', 'funeraria', ...) dejaba
+# MUDAS y SIN SLIDE a notas legítimas de accidentalidad: el caso auditado fue
+# articles.id=1720 "Falleció transportista en una planta de acopio". Esa lista
+# se retira a propósito y NO debe reintroducirse.
+# Regresión: tests/necrologicas/test_necrologicas_publish_gate.py
+_NECROLOGICA_TITLE_PREFIXES = (
+    'necrologica', 'esquela', 'obituario', 'obituaria',
+    'condolencia', 'condolencias', 'sentida condolencia',
+)
+
+# Sección o slug de la placa dentro del medio (InfoSaladillo usa /necrologica-<apellido>/).
+_NECROLOGICA_URL_MARKERS = (
+    '/necrologica', '/necrologias', '/necrologia', '/esquela', '/esquelas',
+    '/obituario', '/obituarios', '/condolencias',
+)
+
+# Fórmulas propias de una placa fúnebre. Cada una alcanza por sí sola.
+# Mantenerlas específicas: "sus restos" solo, sin "velados/inhumados", puede
+# aparecer en una nota de accidente y lo clasificaría mal.
+_NECROLOGICA_PARTE_MARKERS = (
+    'cespaz informa', 'informa que falleci', 'informa el fallecimiento',
+    'comunican el fallecimiento', 'comunican con pesar',
+    'hacen saber el fallecimiento',
+    'restos son velados', 'restos seran velados', 'restos son inhumados',
+    'restos seran inhumados', 'velaran en sala', 'velados en sala',
+    'sepelio:', 'velatorio:', 'inhumacion:', 'cremacion:',
+    'exequias', 'q.e.p.d.', 'q.e.p.d', 'qepd', 'q e p d',
+    'casa velatoria', 'sala velatoria',
+)
+
+
+def _normalizar_sin_acentos(texto: str) -> str:
+    """Minúsculas y sin diacríticos, para casar 'Necrológica' y 'Necrologica'."""
+    return unicodedata.normalize('NFKD', (texto or '')).encode('ascii', 'ignore').decode('ascii')
 
 
 def es_noticia_necrologica(title: str = "", text: str = "", url: str = "") -> bool:
-    """
-    Determina si una noticia es necrológica, de fallecimiento o sepelio.
-    Analiza título, cuerpo y URL en busca de palabras clave típicas de esquelas,
-    obituarios y servicios fúnebres.
+    """True si es un parte necrológico (placa fúnebre).
+
+    False para una noticia que simplemente informa o menciona un fallecimiento:
+    esa nota conserva audio, slide y locución. Consumen esta función
+    ScraperAgent (flag `es_necrologica`), OrchestratorAgent (gate de PASO 1/7 y
+    omisión de PASO 4/5) y RepairAgent (no reparar placas).
+
+    Detección estructural, no por la palabra "falleció":
+      * título que abre con Necrológica/Esquela/Obituario/Condolencia;
+      * slug o sección de la URL de placa;
+      * fórmula de placa en el LEAD del cuerpo (primeros 160 chars). El lead
+        importa: los portales repiten el parte de CESPAZ en la barra lateral,
+        que puede caer dentro del cuerpo extraído.
     """
     if not title and not text and not url:
         return False
-    combined = f"{title} {text[:800]} {url}".lower()
-    # Normalizar: eliminar acentos para comparar sin importar variantes
-    import unicodedata
-    norm = unicodedata.normalize('NFKD', combined).encode('ascii', 'ignore').decode('ascii')
-    for kw in _NECROLOGY_KEYWORDS:
-        # Comparar tanto con acentos como sin acentos
-        kw_norm = unicodedata.normalize('NFKD', kw).encode('ascii', 'ignore').decode('ascii')
-        if kw in combined or kw_norm in norm:
+
+    titulo = _normalizar_sin_acentos(title).strip().lower()
+    # El cuerpo llega a lo largo (hasta 800-1200 chars del scraper): la placa
+    # siempre abre con su fórmula. Tomamos solo el lead.
+    lead = _normalizar_sin_acentos((text or '')[:160]).lower()
+    direccion = _normalizar_sin_acentos(url).lower()
+
+    if titulo.startswith(_NECROLOGICA_TITLE_PREFIXES):
+        return True
+
+    # "Necrológica: Juan R. Leiciaga", "Esquela - Familia Rapanelli":
+    # el prefijo va antes de un separador, no pegado a la palabra siguiente.
+    if titulo:
+        primer_token = re.split(r'[\s:|–-]+', titulo, maxsplit=1)[0]
+        if primer_token in _NECROLOGICA_TITLE_PREFIXES:
             return True
-    return False
+
+    if any(marker in direccion for marker in _NECROLOGICA_URL_MARKERS):
+        return True
+
+    return any(marker in lead for marker in _NECROLOGICA_PARTE_MARKERS)
 
 
 def is_local_or_regional(title, text="", url="", section=None):

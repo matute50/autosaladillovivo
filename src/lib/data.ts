@@ -434,7 +434,9 @@ export async function getArticlesForRss(limit: number = 50): Promise<Article[]> 
   const fortyEightHoursAgo = new Date(now.getTime() - (48 * 60 * 60 * 1000)).toISOString();
 
   // CORRECCIÓN: Agregado 'animation_duration' también aquí por consistencia
-  const apiUrl = `${supabaseUrl}/rest/v1/articles?select=id,title,text,image_url,featureStatus,updatedAt,created_at,slug,description,meta_title,meta_description,meta_keywords,published_at,audio_url,url_slide,animation_duration,titulo_gancho_imagen&or=(published_at.is.null,published_at.lte.${now.toISOString()})&created_at=gte.${fortyEightHoursAgo}&order=created_at.desc&limit=${limit}`;
+  // status=eq.published: el feed público no puede llevar borradores ni placas
+  // necrológicas (2026-12-24, gate de necrológicas).
+  const apiUrl = `${supabaseUrl}/rest/v1/articles?select=id,title,text,image_url,featureStatus,updatedAt,created_at,slug,description,meta_title,meta_description,meta_keywords,published_at,audio_url,url_slide,animation_duration,titulo_gancho_imagen&status=eq.published&or=(published_at.is.null,published_at.lte.${now.toISOString()})&created_at=gte.${fortyEightHoursAgo}&order=created_at.desc&limit=${limit}`;
 
   try {
     const response = await fetch(apiUrl, {
