@@ -204,6 +204,12 @@ def test_read_cycle_minutes_since(tmp_path):
     assert r["minutes_since"] == 30.0
 
 
+def test_read_cycle_duration_entero(tmp_path):
+    repo = make_repo(tmp_path, cycle=CYCLE_OK)  # duration_seconds: 36.789622
+    r = read_cycle(repo, now=dt(2026, 12, 22, 22, 31, 41))
+    assert r["duration_s"] == 37  # 36.8 s redondea a 37 s: nunca decimales
+
+
 def test_read_cycle_archivo_faltante(tmp_path):
     r = read_cycle(make_repo(tmp_path), now=dt(2026, 12, 22, 22, 31, 41))
     assert r["ok"] is False

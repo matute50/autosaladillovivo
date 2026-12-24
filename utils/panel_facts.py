@@ -174,6 +174,14 @@ def read_quota(repo: Path) -> dict:
 
 # --- Ciclo del pipeline ---
 
+def _segundos_enteros(valor) -> Optional[int]:
+    """Duración para el panel: siempre segundos enteros; None si falta o no es numérica."""
+    try:
+        return int(round(float(valor)))
+    except (TypeError, ValueError):
+        return None
+
+
 def read_cycle(repo: Path, now: Optional[datetime] = None) -> dict:
     """`data/cycle_summary.json` del último ciclo completo."""
     try:
@@ -188,7 +196,7 @@ def read_cycle(repo: Path, now: Optional[datetime] = None) -> dict:
 
     return {
         "start": c.get("start_time"),
-        "duration_s": c.get("duration_seconds"),
+        "duration_s": _segundos_enteros(c.get("duration_seconds")),
         "scraped": c.get("scraped_count"),
         "drafts": c.get("drafts_saved_to_db"),
         "slides": c.get("slides_generated_count"),
