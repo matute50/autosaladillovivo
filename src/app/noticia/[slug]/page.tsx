@@ -72,6 +72,7 @@ export default async function NoticiaPage({ params }: Props) {
     .from('articles')
     .select('id, title, text, description, slug, featureStatus, created_at, updatedAt, image_url, audio_url, titulo_gancho_imagen')
     .eq('slug', slug)
+    .eq('status', 'published')
     .single();
 
   // Si hay un error o no hay artículo, mostramos 404
