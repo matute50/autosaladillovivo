@@ -1,7 +1,8 @@
 // Ruta: src/app/api/revisar-noticias/route.ts
 
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabaseClient'; // Usa tu cliente de Supabase
+import { supabase } from '@/lib/supabaseClient'; // Cliente anon: solo lecturas
+import { createSupabaseAdminClient } from '@/lib/supabase/admin'; // Server-side: escribe articles y salta RLS
 
 // Esta es la función que Vercel "despertará" cada hora
 export async function GET(request: Request) {
@@ -14,6 +15,7 @@ export async function GET(request: Request) {
   }
 
   // 2. BUSCAR: Encuentra UN artículo que esté listo
+  const admin = createSupabaseAdminClient(); // para marcar publicado (salta RLS)
   const { data: articles, error: findError } = await supabase
     .from('articles')
     .select('id, title, slug, description, miniatura_url, og_image_url') // Pedimos todos los datos
@@ -70,7 +72,7 @@ export async function GET(request: Request) {
     }
 
     // 5. CONFIRMAR: Si Make.com tuvo éxito (200 OK), marcamos la noticia
-    const { error: updateError } = await supabase
+    const { error: updateError } = await admin
       .from('articles')
       .update({ is_published: true })
       .eq('id', article.id);
